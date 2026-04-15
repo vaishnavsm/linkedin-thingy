@@ -1,0 +1,36 @@
+{
+  "name": "control-panel",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "bun@1.3.1",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint",
+    "db:generate": "better-auth generate --config src/lib/auth.ts --output prisma/schema.prisma --yes && prisma generate",
+    "db:migrate": "bun run db:generate && prisma migrate dev",
+    "db:studio": "prisma studio",
+    "postinstall": "prisma generate"
+  },
+  "dependencies": {
+    "@prisma/adapter-pg": "7.7.0",
+    "@prisma/client": "7.7.0",
+    "better-auth": "latest",
+    "next": "16.2.3",
+    "pg": "^8.16.3",
+    "react": "19.2.4",
+    "react-dom": "19.2.4"
+  },
+  "devDependencies": {
+    "@better-auth/cli": "latest",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "dotenv": "^17.2.3",
+    "eslint": "^9",
+    "eslint-config-next": "16.2.3",
+    "prisma": "7.7.0",
+    "typescript": "^5"
+  }
+}

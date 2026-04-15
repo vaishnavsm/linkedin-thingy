@@ -1,0 +1,38 @@
+# Dependencies
+/browser-extension/node_modules/
+/control-panel/node_modules/
+
+# Build outputs
+/browser-extension/dist/
+/control-panel/.next/
+/control-panel/out/
+/control-panel/build/
+/control-panel/coverage/
+/control-panel/.vercel/
+
+# Local environment files
+/browser-extension/.env
+/browser-extension/.env.local
+/browser-extension/.env.development.local
+/browser-extension/.env.production.local
+/browser-extension/.env.test.local
+/control-panel/.env
+/control-panel/.env.local
+/control-panel/.env.development.local
+/control-panel/.env.production.local
+/control-panel/.env.test.local
+
+# Logs and debug output
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# Editor and OS files
+.DS_Store
+.idea/
+.vscode/
+
+# TypeScript
+*.tsbuildinfo

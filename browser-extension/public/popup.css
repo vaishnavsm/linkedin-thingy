@@ -1,0 +1,162 @@
+:root {
+  color-scheme: light;
+  --bg: #f4efe5;
+  --panel: rgba(255, 251, 245, 0.95);
+  --ink: #122127;
+  --muted: #57666e;
+  --accent: #1e6d56;
+  --border: rgba(18, 33, 39, 0.12);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background:
+    radial-gradient(circle at top left, rgba(30, 109, 86, 0.18), transparent 12rem),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.7), rgba(244, 239, 229, 0.92));
+  color: var(--ink);
+  font: 14px/1.4 "SF Pro Text", "Inter", system-ui, sans-serif;
+}
+
+button,
+input,
+a {
+  font: inherit;
+}
+
+button,
+a {
+  border: 0;
+  text-decoration: none;
+}
+
+.app {
+  width: 360px;
+  padding: 14px;
+  display: grid;
+  gap: 12px;
+}
+
+.stack {
+  display: grid;
+  gap: 10px;
+}
+
+.row,
+.mini-row,
+.topline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #1e6d56, #ff9b49);
+}
+
+.panel {
+  padding: 12px;
+  border-radius: 18px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+}
+
+.field {
+  display: grid;
+  gap: 4px;
+}
+
+.field span,
+.muted {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+input {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 10px 12px;
+  background: rgba(255, 255, 255, 0.86);
+  color: var(--ink);
+}
+
+.primary,
+.secondary,
+.ghost,
+.link {
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.primary {
+  background: var(--accent);
+  color: #f6f7f3;
+}
+
+.secondary {
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid var(--border);
+  color: var(--ink);
+}
+
+.ghost,
+.link {
+  background: transparent;
+  color: var(--muted);
+}
+
+.chip {
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(18, 33, 39, 0.08);
+  font-size: 12px;
+}
+
+.status {
+  min-height: 18px;
+  color: var(--muted);
+}
+
+.status.error {
+  color: #9a2f36;
+}
+
+.results {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+}
+
+.result {
+  padding: 10px;
+  border-radius: 14px;
+  border: 1px solid rgba(18, 33, 39, 0.08);
+  background: rgba(255, 255, 255, 0.66);
+}
+
+.result-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.score {
+  white-space: nowrap;
+  color: var(--accent);
+}

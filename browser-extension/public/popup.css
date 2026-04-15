@@ -125,6 +125,12 @@ input {
   font-size: 12px;
 }
 
+.note {
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 .status {
   min-height: 18px;
   color: var(--muted);

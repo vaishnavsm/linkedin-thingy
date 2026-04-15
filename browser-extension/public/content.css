@@ -1,0 +1,60 @@
+.linkedin-label-card {
+  position: relative;
+  padding-top: 24px;
+}
+
+.linkedin-label-card > .linkedin-label-row {
+  position: absolute;
+  top: 4px;
+  left: var(--linkedin-label-left, 72px);
+}
+
+.linkedin-label-row {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  gap: 4px;
+  align-items: center;
+  pointer-events: none;
+  max-width: calc(100% - var(--linkedin-label-left, 72px) - 12px);
+  overflow: hidden;
+}
+
+.linkedin-label-row--stacked {
+  margin: 0;
+}
+
+.linkedin-label-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 18px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 0;
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0;
+  white-space: nowrap;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.34);
+}
+
+.linkedin-label-chip--critical {
+  background: #ffe7ec;
+  color: #a4284c;
+}
+
+.linkedin-label-chip--warm {
+  background: #fff1a7;
+  color: #7a4513;
+}
+
+.linkedin-label-chip--positive {
+  background: #e2f6eb;
+  color: #0e7a57;
+}
+
+.linkedin-label-chip--neutral {
+  background: #ebe8ff;
+  color: #4b3fc8;
+}

@@ -18,8 +18,11 @@ await rm(distDir, { recursive: true, force: true });
 await mkdir(distDir, { recursive: true });
 
 await esbuild.build({
-  entryPoints: [path.join(rootDir, "src", "popup.ts")],
-  outfile: path.join(distDir, "popup.js"),
+  entryPoints: {
+    popup: path.join(rootDir, "src", "popup.ts"),
+    content: path.join(rootDir, "src", "content.ts"),
+  },
+  outdir: distDir,
   bundle: true,
   format: "iife",
   platform: "browser",
@@ -29,18 +32,27 @@ await esbuild.build({
 
 await copyFile(path.join(publicDir, "popup.html"), path.join(distDir, "popup.html"));
 await copyFile(path.join(publicDir, "popup.css"), path.join(distDir, "popup.css"));
+await copyFile(path.join(publicDir, "content.css"), path.join(distDir, "content.css"));
 
 const manifest = {
   manifest_version: 3,
   name: "LinkedIn Label",
   version: packageJson.version,
-  description: "Minimal auth client for the LinkedIn Label backend.",
+  description: "Adds mock label chips to LinkedIn chat conversations.",
   action: {
     default_title: "LinkedIn Label",
     default_popup: "popup.html",
   },
   permissions: ["storage"],
-  host_permissions: [`${backendOrigin}/*`],
+  host_permissions: [`${backendOrigin}/*`, "https://www.linkedin.com/*"],
+  content_scripts: [
+    {
+      matches: ["https://www.linkedin.com/*"],
+      js: ["content.js"],
+      css: ["content.css"],
+      run_at: "document_idle",
+    },
+  ],
   browser_specific_settings: {
     gecko: {
       id: firefoxId,

@@ -11,7 +11,6 @@ const publicDir = path.join(rootDir, "public");
 dotenv.config({ path: path.join(rootDir, ".env") });
 
 const packageJson = JSON.parse(await readFile(path.join(rootDir, "package.json"), "utf8"));
-const backendOrigin = process.env.EXTENSION_BACKEND_ORIGIN ?? "http://localhost:3000";
 const firefoxId = process.env.EXTENSION_FIREFOX_ID ?? "linkedin-label@example.com";
 
 await rm(distDir, { recursive: true, force: true });
@@ -19,6 +18,7 @@ await mkdir(distDir, { recursive: true });
 
 await esbuild.build({
   entryPoints: {
+    background: path.join(rootDir, "src", "background.ts"),
     popup: path.join(rootDir, "src", "popup.ts"),
     content: path.join(rootDir, "src", "content.ts"),
   },
@@ -38,13 +38,17 @@ const manifest = {
   manifest_version: 3,
   name: "LinkedIn Label",
   version: packageJson.version,
-  description: "Adds mock label chips to LinkedIn chat conversations.",
+  description: "Adds locally stored badge chips to LinkedIn chat conversations.",
   action: {
     default_title: "LinkedIn Label",
     default_popup: "popup.html",
   },
+  background: {
+    scripts: ["background.js"],
+    service_worker: "background.js",
+  },
   permissions: ["storage"],
-  host_permissions: [`${backendOrigin}/*`, "https://www.linkedin.com/*"],
+  host_permissions: ["https://www.linkedin.com/*"],
   content_scripts: [
     {
       matches: ["https://www.linkedin.com/*"],

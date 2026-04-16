@@ -1,10 +1,16 @@
 import { betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import { bearer, username } from "better-auth/plugins";
-import { getExtensionTrustedOrigins, getServerEnv, isGoogleAuthEnabled } from "./env";
+import {
+  getExtensionTrustedOrigins,
+  getServerEnv,
+  isGoogleAuthEnabled,
+  shouldUseCrossSiteCookies,
+} from "./env";
 import { prisma } from "./prisma";
 
 const env = getServerEnv();
+const useCrossSiteCookies = shouldUseCrossSiteCookies();
 
 export const auth = betterAuth({
   secret: env.betterAuthSecret,
@@ -12,6 +18,12 @@ export const auth = betterAuth({
   database: prismaAdapter(prisma, {
     provider: "postgresql",
   }),
+  advanced: {
+    useSecureCookies: useCrossSiteCookies,
+    defaultCookieAttributes: {
+      sameSite: useCrossSiteCookies ? "none" : "lax",
+    },
+  },
   emailAndPassword: {
     enabled: true,
     autoSignIn: true,

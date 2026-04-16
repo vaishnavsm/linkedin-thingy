@@ -26,7 +26,7 @@ export default async function Home() {
       <section className="hero">
         <div className="card inset hero-copy">
           <p className="eyebrow">Control panel</p>
-          <h1 className="hero-title">Auth and API.</h1>
+          <h1 className="hero-title">Auth and badge mappings.</h1>
           <div className="actions">
             <Link className="button-primary" href={session ? "/dashboard" : "/sign-up"}>
               {session ? "Dashboard" : "Create account"}
@@ -42,7 +42,7 @@ export default async function Home() {
           <h2 className="card-title">{session ? viewerLabel : "Not signed in"}</h2>
           <div className="inline-meta">
             <span className="pill">{googleEnabled ? "Google enabled" : "Google optional"}</span>
-            <span className="pill neutral">Bearer-ready API</span>
+            <span className="pill neutral">Cookie session API</span>
           </div>
         </aside>
       </section>
@@ -55,7 +55,7 @@ export default async function Home() {
 
         <article className="card card-body">
           <p className="eyebrow">Data</p>
-          <h3 className="card-title">`/api/mock-data`</h3>
+          <h3 className="card-title">`/api/badges`</h3>
         </article>
 
         <article className="card card-body">

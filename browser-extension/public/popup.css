@@ -5,6 +5,7 @@
   --ink: #122127;
   --muted: #57666e;
   --accent: #1e6d56;
+  --accent-soft: rgba(30, 109, 86, 0.12);
   --border: rgba(18, 33, 39, 0.12);
 }
 
@@ -22,19 +23,16 @@ body {
 }
 
 button,
-input,
-a {
+input {
   font: inherit;
 }
 
-button,
-a {
+button {
   border: 0;
-  text-decoration: none;
 }
 
 .app {
-  width: 360px;
+  width: 380px;
   padding: 14px;
   display: grid;
   gap: 12px;
@@ -47,7 +45,9 @@ a {
 
 .row,
 .mini-row,
-.topline {
+.topline,
+.result-top,
+.result-actions {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -66,6 +66,11 @@ a {
   border-radius: 18px;
   border: 1px solid var(--border);
   background: var(--panel);
+}
+
+.section-title {
+  font-size: 13px;
+  font-weight: 700;
 }
 
 .field {
@@ -91,7 +96,7 @@ input {
 .primary,
 .secondary,
 .ghost,
-.link {
+.ghost-button {
   min-height: 36px;
   padding: 0 14px;
   border-radius: 999px;
@@ -106,16 +111,20 @@ input {
   color: #f6f7f3;
 }
 
-.secondary {
+.secondary,
+.ghost-button {
   background: rgba(255, 255, 255, 0.72);
   border: 1px solid var(--border);
   color: var(--ink);
 }
 
-.ghost,
-.link {
+.ghost {
   background: transparent;
   color: var(--muted);
+}
+
+.ghost-button.destructive {
+  color: #9a2f36;
 }
 
 .chip {
@@ -153,16 +162,30 @@ input {
   border-radius: 14px;
   border: 1px solid rgba(18, 33, 39, 0.08);
   background: rgba(255, 255, 255, 0.66);
+  display: grid;
+  gap: 6px;
 }
 
-.result-top {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 4px;
+.result-stack {
+  display: grid;
+  gap: 4px;
 }
 
-.score {
-  white-space: nowrap;
-  color: var(--accent);
+.url-text {
+  color: var(--muted);
+  font-size: 12px;
+  word-break: break-word;
+}
+
+.result-badges {
+  padding: 6px 8px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.result-meta {
+  color: var(--muted);
+  font-size: 12px;
 }

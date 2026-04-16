@@ -1,31 +1,15 @@
-import browser from "webextension-polyfill";
+import { deleteBadgeMapping, readBadgePayload, saveBadgeMapping } from "./lib/local-store";
+import { type BadgePayload } from "./lib/server";
 
-type PopupState = {
-  baseUrl: string;
-  token: string;
-};
-
-type LeadPayload = {
-  viewer: string;
-  leads: Array<{
-    id: string;
-    company: string;
-    label: string;
-    score: number;
-  }>;
-};
-
-const DEFAULT_BASE_URL = "http://localhost:3000";
-
-const form = document.querySelector<HTMLFormElement>("#auth-form");
-const baseUrlInput = document.querySelector<HTMLInputElement>("#base-url");
-const usernameInput = document.querySelector<HTMLInputElement>("#username");
-const passwordInput = document.querySelector<HTMLInputElement>("#password");
-const fetchButton = document.querySelector<HTMLButtonElement>("#fetch-data");
-const clearButton = document.querySelector<HTMLButtonElement>("#clear-token");
-const openServerLink = document.querySelector<HTMLAnchorElement>("#open-server");
-const tokenState = document.querySelector<HTMLElement>("#token-state");
+const form = document.querySelector<HTMLFormElement>("#mapping-form");
+const linkedinUrlInput = document.querySelector<HTMLInputElement>("#linkedin-url");
+const nameInput = document.querySelector<HTMLInputElement>("#fallback-name");
+const badgesInput = document.querySelector<HTMLInputElement>("#badges");
+const refreshButton = document.querySelector<HTMLButtonElement>("#refresh-data");
+const resetButton = document.querySelector<HTMLButtonElement>("#reset-form");
+const storageState = document.querySelector<HTMLElement>("#storage-state");
 const viewer = document.querySelector<HTMLElement>("#viewer");
+const count = document.querySelector<HTMLElement>("#count");
 const status = document.querySelector<HTMLElement>("#status");
 const results = document.querySelector<HTMLUListElement>("#results");
 
@@ -38,207 +22,163 @@ function assertElement<T>(element: T | null, selector: string): T {
 }
 
 const ui = {
-  form: assertElement(form, "#auth-form"),
-  baseUrlInput: assertElement(baseUrlInput, "#base-url"),
-  usernameInput: assertElement(usernameInput, "#username"),
-  passwordInput: assertElement(passwordInput, "#password"),
-  fetchButton: assertElement(fetchButton, "#fetch-data"),
-  clearButton: assertElement(clearButton, "#clear-token"),
-  openServerLink: assertElement(openServerLink, "#open-server"),
-  tokenState: assertElement(tokenState, "#token-state"),
+  form: assertElement(form, "#mapping-form"),
+  linkedinUrlInput: assertElement(linkedinUrlInput, "#linkedin-url"),
+  nameInput: assertElement(nameInput, "#fallback-name"),
+  badgesInput: assertElement(badgesInput, "#badges"),
+  refreshButton: assertElement(refreshButton, "#refresh-data"),
+  resetButton: assertElement(resetButton, "#reset-form"),
+  storageState: assertElement(storageState, "#storage-state"),
   viewer: assertElement(viewer, "#viewer"),
+  count: assertElement(count, "#count"),
   status: assertElement(status, "#status"),
   results: assertElement(results, "#results"),
 };
-
-function normalizeBaseUrl(value: string) {
-  return value.trim().replace(/\/+$/, "") || DEFAULT_BASE_URL;
-}
-
-async function readState(): Promise<PopupState> {
-  const stored = await browser.storage.local.get(["baseUrl", "token"]);
-
-  return {
-    baseUrl: normalizeBaseUrl((stored.baseUrl as string | undefined) ?? DEFAULT_BASE_URL),
-    token: (stored.token as string | undefined) ?? "",
-  };
-}
-
-async function writeState(nextState: Partial<PopupState>) {
-  await browser.storage.local.set(nextState);
-}
 
 function setStatus(message: string, isError = false) {
   ui.status.textContent = message;
   ui.status.classList.toggle("error", isError);
 }
 
-function setTokenState(token: string) {
-  ui.tokenState.textContent = token ? "Ready" : "No token";
+function resetForm() {
+  ui.linkedinUrlInput.value = "";
+  ui.nameInput.value = "";
+  ui.badgesInput.value = "";
 }
 
-function updateServerLink(baseUrl: string) {
-  ui.openServerLink.href = baseUrl;
-}
-
-function renderResults(payload: LeadPayload | null) {
-  ui.results.innerHTML = "";
-  ui.viewer.textContent = payload?.viewer ?? "-";
-
-  if (!payload) {
-    return;
+function describeFollowUp(mapping: BadgePayload["mappings"][number]) {
+  if (!mapping.followUp) {
+    return null;
   }
 
-  for (const lead of payload.leads) {
+  return `Follow-up due ${new Date(mapping.followUp.dueAt).toLocaleDateString()} and shows ${mapping.followUp.remindLeadDays} day(s) early.`;
+}
+
+function renderResults(payload: BadgePayload) {
+  ui.results.innerHTML = "";
+  ui.viewer.textContent = payload.viewer;
+  ui.count.textContent = `${payload.mappings.length} mapping${payload.mappings.length === 1 ? "" : "s"}`;
+  ui.storageState.textContent = "Local storage";
+
+  for (const mapping of payload.mappings) {
     const item = document.createElement("li");
     item.className = "result";
-    item.innerHTML = `
-      <div class="result-top">
-        <strong>${lead.company}</strong>
-        <span class="score">${lead.score}/100</span>
-      </div>
-      <div>${lead.label}</div>
-    `;
+
+    const top = document.createElement("div");
+    top.className = "result-top";
+
+    const identity = document.createElement("div");
+    identity.className = "result-stack";
+
+    const title = document.createElement("strong");
+    title.textContent = mapping.name ?? "Profile mapping";
+
+    const url = document.createElement("div");
+    url.className = "url-text";
+    url.textContent = mapping.linkedinUrl;
+
+    identity.append(title, url);
+
+    const actions = document.createElement("div");
+    actions.className = "result-actions";
+
+    const editButton = document.createElement("button");
+    editButton.className = "ghost-button";
+    editButton.textContent = "Edit";
+    editButton.type = "button";
+    editButton.addEventListener("click", () => {
+      ui.linkedinUrlInput.value = mapping.linkedinUrl;
+      ui.nameInput.value = mapping.name ?? "";
+      ui.badgesInput.value = mapping.badgeLabels.join(", ");
+      setStatus("Loaded mapping into the form.");
+    });
+
+    const deleteButton = document.createElement("button");
+    deleteButton.className = "ghost-button destructive";
+    deleteButton.textContent = "Delete";
+    deleteButton.type = "button";
+    deleteButton.addEventListener("click", async () => {
+      deleteButton.disabled = true;
+
+      try {
+        const nextPayload = await deleteBadgeMapping(mapping.id);
+        renderResults(nextPayload);
+        setStatus("Mapping deleted.");
+      } catch (error) {
+        deleteButton.disabled = false;
+        setStatus(error instanceof Error ? error.message : "Unable to delete mapping.", true);
+      }
+    });
+
+    actions.append(editButton, deleteButton);
+    top.append(identity, actions);
+
+    const badges = document.createElement("div");
+    badges.className = "result-badges";
+    badges.textContent = mapping.badgeLabels.join(", ");
+
+    item.append(top, badges);
+
+    if (mapping.userTags.length > 0) {
+      const tags = document.createElement("div");
+      tags.className = "result-meta";
+      tags.textContent = `Tags: ${mapping.userTags.map((tag) => tag.label).join(", ")}`;
+      item.append(tags);
+    }
+
+    const followUp = describeFollowUp(mapping);
+
+    if (followUp) {
+      const followUpSummary = document.createElement("div");
+      followUpSummary.className = "result-meta";
+      followUpSummary.textContent = followUp;
+      item.append(followUpSummary);
+    }
+
     ui.results.append(item);
   }
 }
 
-async function refreshState() {
-  const state = await readState();
-  ui.baseUrlInput.value = state.baseUrl;
-  updateServerLink(state.baseUrl);
-  setTokenState(state.token);
-}
-
-function extractErrorMessage(payload: unknown) {
-  if (!payload || typeof payload !== "object") {
-    return null;
-  }
-
-  const message = "message" in payload ? payload.message : null;
-  const error = "error" in payload ? payload.error : null;
-
-  if (typeof message === "string") {
-    return message;
-  }
-
-  if (typeof error === "string") {
-    return error;
-  }
-
-  if (error && typeof error === "object" && "message" in error && typeof error.message === "string") {
-    return error.message;
-  }
-
-  return null;
-}
-
-async function signIn(event: SubmitEvent) {
-  event.preventDefault();
-
-  const baseUrl = normalizeBaseUrl(ui.baseUrlInput.value);
-  const username = ui.usernameInput.value.trim();
-  const password = ui.passwordInput.value;
-
-  setStatus("");
-  updateServerLink(baseUrl);
-  await writeState({ baseUrl });
-
+async function refreshMappings(nextStatusMessage = "Mappings refreshed.") {
   try {
-    const response = await fetch(`${baseUrl}/api/auth/sign-in/username`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        username,
-        password,
-      }),
-    });
-
-    const authToken = response.headers.get("set-auth-token") ?? "";
-
-    if (!response.ok || !authToken) {
-      const payload = (await response.json().catch(() => null)) as unknown;
-      setStatus(extractErrorMessage(payload) ?? "Sign in failed.", true);
-      return;
-    }
-
-    await writeState({ baseUrl, token: authToken });
-    setTokenState(authToken);
-    setStatus("Signed in.");
-    ui.passwordInput.value = "";
-    await fetchData();
-  } catch {
-    setStatus("Network or CORS error.", true);
-  }
-}
-
-async function fetchData() {
-  const { baseUrl, token } = await readState();
-
-  updateServerLink(baseUrl);
-  setTokenState(token);
-
-  if (!token) {
-    setStatus("No token.", true);
-    renderResults(null);
-    return;
-  }
-
-  try {
-    const response = await fetch(`${baseUrl}/api/mock-data`, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-    });
-
-    if (!response.ok) {
-      const payload = (await response.json().catch(() => null)) as unknown;
-      setStatus(extractErrorMessage(payload) ?? "Fetch failed.", true);
-
-      if (response.status === 401) {
-        await writeState({ token: "" });
-        setTokenState("");
-      }
-
-      renderResults(null);
-      return;
-    }
-
-    const payload = (await response.json()) as LeadPayload;
+    const payload = await readBadgePayload();
     renderResults(payload);
-    setStatus("Fetched.");
-  } catch {
-    setStatus("Network or CORS error.", true);
-    renderResults(null);
+    setStatus(nextStatusMessage);
+  } catch (error) {
+    setStatus(error instanceof Error ? error.message : "Unable to read local mappings.", true);
   }
 }
 
-async function clearToken() {
-  await writeState({ token: "" });
-  setTokenState("");
-  renderResults(null);
-  setStatus("Cleared.");
+async function handleSubmit(event: SubmitEvent) {
+  event.preventDefault();
+  setStatus("");
+
+  try {
+    const payload = await saveBadgeMapping({
+      linkedinUrl: ui.linkedinUrlInput.value,
+      name: ui.nameInput.value || null,
+      badges: ui.badgesInput.value,
+    });
+
+    renderResults(payload);
+    resetForm();
+    setStatus("Mapping saved to local storage.");
+  } catch (error) {
+    setStatus(error instanceof Error ? error.message : "Unable to save mapping.", true);
+  }
 }
 
 ui.form.addEventListener("submit", (event) => {
-  void signIn(event as SubmitEvent);
+  void handleSubmit(event as SubmitEvent);
 });
 
-ui.fetchButton.addEventListener("click", () => {
-  void fetchData();
+ui.refreshButton.addEventListener("click", () => {
+  void refreshMappings("Mappings refreshed from local storage.");
 });
 
-ui.clearButton.addEventListener("click", () => {
-  void clearToken();
+ui.resetButton.addEventListener("click", () => {
+  resetForm();
+  setStatus("Form reset.");
 });
 
-ui.baseUrlInput.addEventListener("change", async () => {
-  const baseUrl = normalizeBaseUrl(ui.baseUrlInput.value);
-  ui.baseUrlInput.value = baseUrl;
-  updateServerLink(baseUrl);
-  await writeState({ baseUrl });
-});
-
-void refreshState();
+void refreshMappings();

@@ -1,6 +1,6 @@
 .linkedin-label-card {
   position: relative;
-  padding-top: 24px;
+  padding-top: 28px;
 }
 
 .linkedin-label-card > .linkedin-label-row {
@@ -11,27 +11,39 @@
 
 .linkedin-label-row {
   display: inline-flex;
-  flex-wrap: nowrap;
-  gap: 4px;
-  align-items: center;
-  pointer-events: none;
+  gap: 6px;
+  align-items: flex-start;
   max-width: calc(100% - var(--linkedin-label-left, 72px) - 12px);
-  overflow: hidden;
+  min-height: 26px;
+  position: relative;
+  z-index: 4;
 }
 
 .linkedin-label-row--stacked {
   margin: 0;
 }
 
+.linkedin-label-chip-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  pointer-events: none;
+}
+
+.linkedin-label-chip-group--panel {
+  pointer-events: auto;
+}
+
 .linkedin-label-chip {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  min-height: 18px;
-  padding: 0 7px;
+  gap: 5px;
+  min-height: 20px;
+  padding: 0 8px;
   border-radius: 999px;
   border: 0;
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 600;
   line-height: 1;
   letter-spacing: 0;
@@ -57,4 +69,252 @@
 .linkedin-label-chip--neutral {
   background: #ebe8ff;
   color: #4b3fc8;
+}
+
+.linkedin-label-chip--removable {
+  pointer-events: auto;
+}
+
+.linkedin-label-chip__note {
+  opacity: 0.76;
+  font-size: 9px;
+}
+
+.linkedin-label-chip__dismiss {
+  pointer-events: auto;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  -webkit-text-fill-color: currentColor;
+  cursor: pointer;
+  font-size: 11px;
+  line-height: 1;
+  text-indent: 0;
+  padding: 0;
+}
+
+.linkedin-label-chip__dismiss:disabled {
+  cursor: wait;
+  opacity: 0.5;
+}
+
+.linkedin-label-actions {
+  display: inline-flex;
+  position: relative;
+  flex: 0 0 auto;
+  pointer-events: auto;
+  z-index: 8;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: rgba(19, 32, 39, 0.88);
+}
+
+.linkedin-label-actions__button {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  min-width: 26px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0;
+  border: 1px solid rgba(19, 32, 39, 0.12);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.96);
+  color: rgba(19, 32, 39, 0.88);
+  -webkit-text-fill-color: currentColor;
+  font-size: 16px;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  line-height: 1;
+  font-weight: 600;
+  text-indent: 0;
+  text-transform: none;
+  letter-spacing: 0;
+  opacity: 1;
+  cursor: pointer;
+  box-shadow: 0 6px 16px rgba(18, 27, 32, 0.08);
+  position: relative;
+  z-index: 9;
+}
+
+.linkedin-label-actions__button svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+}
+
+.linkedin-label-actions__menu {
+  position: fixed;
+  top: 0;
+  left: 0;
+  min-width: 154px;
+  display: grid;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 14px;
+  border: 1px solid rgba(19, 32, 39, 0.08);
+  background: rgba(255, 255, 255, 0.98);
+  box-shadow: 0 18px 36px rgba(18, 24, 29, 0.12);
+  z-index: 2147483645;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: rgba(19, 32, 39, 0.84);
+}
+
+.linkedin-label-actions__item {
+  appearance: none;
+  -webkit-appearance: none;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  padding: 8px 10px;
+  background: transparent;
+  color: rgba(19, 32, 39, 0.8);
+  -webkit-text-fill-color: currentColor;
+  text-align: left;
+  font-size: 12px;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  line-height: 1.3;
+  text-indent: 0;
+  text-transform: none;
+  letter-spacing: 0;
+  opacity: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.linkedin-label-actions__item:hover {
+  border-color: rgba(19, 32, 39, 0.08);
+  background: rgba(19, 32, 39, 0.04);
+}
+
+.linkedin-label-panel {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 14px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid rgba(19, 32, 39, 0.08);
+  box-shadow: 0 12px 28px rgba(18, 27, 32, 0.08);
+}
+
+.linkedin-label-panel__header {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.linkedin-label-panel__eyebrow {
+  color: rgba(19, 32, 39, 0.6);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.linkedin-label-panel__title {
+  margin: 4px 0 0;
+  color: #132027;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.linkedin-label-panel__meta {
+  color: rgba(19, 32, 39, 0.72);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.linkedin-label-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483646;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(18, 24, 29, 0.16);
+}
+
+.linkedin-label-modal {
+  width: min(360px, calc(100vw - 32px));
+  display: grid;
+  gap: 12px;
+  padding: 18px;
+  border-radius: 20px;
+  border: 1px solid rgba(19, 32, 39, 0.08);
+  background: #fff;
+  color: #132027;
+  box-shadow: 0 18px 44px rgba(18, 24, 29, 0.12);
+}
+
+.linkedin-label-modal__title {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.2;
+}
+
+.linkedin-label-modal__error {
+  min-height: 16px;
+  color: #a4284c;
+  font-size: 12px;
+}
+
+.linkedin-label-modal__form {
+  display: grid;
+  gap: 10px;
+}
+
+.linkedin-label-modal__field {
+  display: grid;
+  gap: 5px;
+  color: rgba(19, 32, 39, 0.82);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.linkedin-label-modal__field input {
+  width: 100%;
+  min-height: 38px;
+  border: 1px solid rgba(19, 32, 39, 0.14);
+  border-radius: 12px;
+  padding: 0 12px;
+  font-size: 14px;
+  color: #132027;
+  background: rgba(255, 255, 255, 0.98);
+}
+
+.linkedin-label-modal__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.linkedin-label-modal__button {
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid rgba(19, 32, 39, 0.12);
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  background: rgba(255, 255, 255, 0.96);
+  color: #132027;
+}
+
+.linkedin-label-modal__button--primary {
+  border-color: rgba(29, 105, 83, 0.18);
+  background: rgba(29, 105, 83, 0.08);
+  color: #1d6953;
+}
+
+.linkedin-label-modal__button--secondary {
+  background: rgba(255, 255, 255, 0.96);
+  color: rgba(19, 32, 39, 0.72);
 }

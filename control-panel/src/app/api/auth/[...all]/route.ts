@@ -8,6 +8,7 @@ export const dynamic = "force-dynamic";
 const handler = toNextJsHandler(auth.handler);
 
 const corsOptions = {
+  allowCredentials: true,
   allowHeaders: ["Authorization", "Content-Type"],
   allowMethods: ["GET", "POST", "OPTIONS"],
   exposeHeaders: ["set-auth-token"],

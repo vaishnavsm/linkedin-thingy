@@ -4,6 +4,7 @@ type CorsOptions = {
   allowHeaders?: string[];
   allowMethods?: string[];
   exposeHeaders?: string[];
+  allowCredentials?: boolean;
 };
 
 function escapeRegex(value: string) {
@@ -38,10 +39,15 @@ export function createCorsHeaders(request: Request, options: CorsOptions = {}) {
   const allowHeaders = options.allowHeaders ?? ["Authorization", "Content-Type"];
   const allowMethods = options.allowMethods ?? ["GET", "OPTIONS"];
   const exposeHeaders = options.exposeHeaders ?? [];
+  const allowCredentials = options.allowCredentials ?? false;
 
   headers["Access-Control-Allow-Origin"] = origin;
   headers["Access-Control-Allow-Headers"] = allowHeaders.join(", ");
   headers["Access-Control-Allow-Methods"] = allowMethods.join(", ");
+
+  if (allowCredentials) {
+    headers["Access-Control-Allow-Credentials"] = "true";
+  }
 
   if (exposeHeaders.length > 0) {
     headers["Access-Control-Expose-Headers"] = exposeHeaders.join(", ");

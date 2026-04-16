@@ -19,10 +19,16 @@ model User {
   displayUsername String?
   sessions        Session[]
   accounts        Account[]
+  badgeMappings   BadgeMapping[]
 
   @@unique([email])
   @@unique([username])
   @@map("user")
+}
+
+enum UserTagKind {
+  MANUAL
+  TEMPORARY
 }
 
 model Session {
@@ -71,4 +77,42 @@ model Verification {
 
   @@index([identifier])
   @@map("verification")
+}
+
+model BadgeMapping {
+  id                    String   @id @default(cuid())
+  linkedinUrl           String
+  normalizedLinkedinUrl String
+  name                  String?
+  normalizedName        String?
+  badgeLabels           String[]
+  followUpDueAt         DateTime?
+  followUpLeadDays      Int?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+  ownerId               String
+  owner                 User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  userTags              UserTag[]
+
+  @@index([ownerId])
+  @@index([ownerId, normalizedName])
+  @@unique([ownerId, normalizedLinkedinUrl])
+  @@map("badge_mapping")
+}
+
+model UserTag {
+  id              String      @id @default(cuid())
+  label           String
+  normalizedLabel String
+  kind            UserTagKind
+  expiresAt       DateTime?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+  mappingId       String
+  mapping         BadgeMapping @relation(fields: [mappingId], references: [id], onDelete: Cascade)
+
+  @@index([mappingId])
+  @@index([mappingId, expiresAt])
+  @@unique([mappingId, normalizedLabel, kind])
+  @@map("user_tag")
 }

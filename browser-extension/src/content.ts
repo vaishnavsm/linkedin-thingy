@@ -1,18 +1,64 @@
+import browser from "webextension-polyfill";
+import { ensureBadgeMapping } from "./lib/local-store";
+import {
+  type Badge,
+  type BadgeCatalogResponse,
+  type BadgeMapping,
+  type BadgeMutation,
+  type FollowUp,
+  type UserTag,
+  normalizeLinkedInUrl as normalizeStoredLinkedInUrl,
+  normalizeName as normalizeStoredName,
+} from "./lib/server";
+
 export {};
-
-type BadgeTone = "critical" | "warm" | "positive" | "neutral";
-
-type Badge = {
-  id: string;
-  label: string;
-  tone: BadgeTone;
-};
 
 type IdentityMatch = {
   identity: string;
+  normalizedIdentity: string | null;
   host: HTMLElement | null;
 };
+
+type BadgeCatalog = {
+  authorized: boolean;
+  byUrl: Map<string, BadgeMapping>;
+  byName: Map<string, BadgeMapping>;
+};
+
+type RenderableChip = {
+  badge: Badge;
+  key: string;
+  note: string | null;
+  removeMutation: BadgeMutation | null;
+};
+
+type ActionContext = {
+  linkedinUrl: string | null;
+  mappingId: string | null;
+  name: string | null;
+  surfaceKey: string;
+};
+
+type ModalField = {
+  defaultValue?: string;
+  label: string;
+  min?: number;
+  name: string;
+  placeholder?: string;
+  required?: boolean;
+  type: "number" | "text";
+};
+
 const LABEL_ROW_SELECTOR = '[data-linkedin-label-row="true"]';
+const PANEL_CARD_SELECTOR = '[data-linkedin-label-panel="true"]';
+const PROFILE_LINK_SELECTOR = [
+  'a[href*="/in/"]',
+  'a[href*="/company/"]',
+  'a[href*="/school/"]',
+  'a[href*="linkedin.com/in/"]',
+  'a[href*="linkedin.com/company/"]',
+  'a[href*="linkedin.com/school/"]',
+].join(",");
 const CONVERSATION_ROOT_SELECTOR = [
   "li.msg-overlay-list-bubble__convo-card",
   "div.msg-overlay-list-bubble__convo-card",
@@ -25,21 +71,24 @@ const CONVERSATION_ROOT_SELECTOR = [
   ".msg-conversations-container__conversations-list li",
   ".msg-overlay-list-bubble__content li",
 ].join(",");
+const DETAILS_PANEL_SELECTOR = [
+  ".msg-thread__right-rail",
+  ".msg-thread__conversation-details",
+  ".msg-overlay-list-bubble__conversation-panel",
+  ".msg-thread__member-profile",
+  ".msg-thread__profile-panel",
+  "[data-view-name='message-thread-details']",
+  "[data-view-name='conversation-details']",
+  "[role='complementary']",
+  "aside",
+].join(",");
 const TRIGGER_SELECTOR = [
   'a[href*="/messaging"]',
   'button[aria-label*="message" i]',
   'button[aria-label*="conversation" i]',
 ].join(",");
-const NAME_HOST_SELECTOR = ["h3", "h4", "strong", "span", "div", "p", "img[alt]"].join(",");
+const NAME_HOST_SELECTOR = ["h2", "h3", "h4", "strong", "span", "div", "p", "img[alt]"].join(",");
 const PREFERRED_PLACEMENT_HOST_SELECTOR = ".msg-conversation-card__content--selectable";
-const PREVIEW_SELECTORS = [
-  ".msg-conversation-listitem__message-snippet",
-  ".msg-overlay-list-bubble__message-snippet",
-  ".msg-conversation-card__message-snippet",
-  ".artdeco-entity-lockup__caption",
-  ".artdeco-entity-lockup__subtitle",
-  "p",
-].join(",");
 const MESSAGING_SHELL_SELECTOR = [
   ".msg-overlay-list-bubble",
   ".msg-conversations-container",
@@ -55,27 +104,30 @@ const NAME_SELECTORS = [
   "[data-anonymize='person-name']",
   "[role='heading']",
   "strong",
+  "h2",
   "h3",
   "h4",
   "img[alt]",
 ].join(",");
-const BADGE_POOL: readonly Badge[] = [
-  { id: "follow-up", label: "Follow Up", tone: "neutral" },
-  { id: "interested", label: "Interested", tone: "warm" },
-  { id: "important", label: "Important", tone: "critical" },
-  { id: "warm", label: "Warm", tone: "positive" },
-  { id: "priority", label: "Priority", tone: "neutral" },
-  { id: "pipeline", label: "Pipeline", tone: "positive" },
-  { id: "nudge", label: "Needs Nudge", tone: "critical" },
-] as const;
+const BADGE_CACHE_TTL_MS = 60_000;
+const DAY_IN_MS = 24 * 60 * 60 * 1000;
 
 let syncScheduled = false;
+let syncInFlight = false;
+let rerunRequested = false;
+let forceCatalogRefresh = false;
+let badgeCatalogCache: BadgeCatalog | null = null;
+let badgeCatalogFetchedAt = 0;
+let badgeCatalogPromise: Promise<BadgeCatalog> | null = null;
+let activeMenuContainer: HTMLElement | null = null;
+let activeMenuPopover: HTMLElement | null = null;
+let activeModal: HTMLElement | null = null;
 
 function normalizeWhitespace(value: string) {
   return value.replace(/\s+/g, " ").trim();
 }
 
-function normalizeName(value: string | null | undefined) {
+function normalizeIdentityLabel(value: string | null | undefined) {
   if (!value) {
     return null;
   }
@@ -125,26 +177,187 @@ function hashString(input: string) {
   return hash;
 }
 
-// Replace this mock selector with DB-backed label data once the API contract is ready.
-function getMockBadges(identity: string): Badge[] {
-  const seed = hashString(identity.toLowerCase());
-  const targetCount = 2;
-  const selected: Badge[] = [];
-  const seen = new Set<number>();
-  let cursor = seed || 17;
+function emptyBadgeCatalog(authorized: boolean): BadgeCatalog {
+  return {
+    authorized,
+    byUrl: new Map<string, BadgeMapping>(),
+    byName: new Map<string, BadgeMapping>(),
+  };
+}
 
-  while (selected.length < targetCount) {
-    const index = cursor % BADGE_POOL.length;
+function buildBadgeCatalog(mappings: BadgeMapping[]) {
+  const byUrl = new Map<string, BadgeMapping>();
+  const byNameCandidates = new Map<string, BadgeMapping[]>();
 
-    if (!seen.has(index)) {
-      seen.add(index);
-      selected.push({ ...BADGE_POOL[index] });
+  for (const mapping of mappings) {
+    if (mapping.normalizedLinkedinUrl) {
+      byUrl.set(mapping.normalizedLinkedinUrl, mapping);
     }
 
-    cursor = ((cursor >>> 1) + 11) >>> 0;
+    const normalizedName = mapping.normalizedName ?? normalizeStoredName(mapping.name);
+
+    if (!normalizedName) {
+      continue;
+    }
+
+    const existing = byNameCandidates.get(normalizedName) ?? [];
+    existing.push(mapping);
+    byNameCandidates.set(normalizedName, existing);
   }
 
-  return selected;
+  const byName = new Map<string, BadgeMapping>();
+
+  for (const [normalizedName, candidates] of byNameCandidates.entries()) {
+    if (candidates.length === 1) {
+      byName.set(normalizedName, candidates[0]);
+    }
+  }
+
+  return {
+    authorized: true,
+    byUrl,
+    byName,
+  } satisfies BadgeCatalog;
+}
+
+async function fetchBadgeCatalogFromServer() {
+  const response = (await browser.runtime.sendMessage({
+    type: "linkedin-label:get-badge-catalog",
+  })) as BadgeCatalogResponse | undefined;
+
+  if (!response) {
+    throw new Error("Badge catalog request returned no response.");
+  }
+
+  if (response.authorized === false) {
+    return emptyBadgeCatalog(false);
+  }
+
+  if (!Array.isArray(response.mappings)) {
+    throw new Error("Badge catalog response did not include mappings.");
+  }
+
+  return buildBadgeCatalog(response.mappings);
+}
+
+async function getBadgeCatalog(forceRefresh = false) {
+  const isFresh = Date.now() - badgeCatalogFetchedAt < BADGE_CACHE_TTL_MS;
+
+  if (!forceRefresh && badgeCatalogCache && isFresh) {
+    return badgeCatalogCache;
+  }
+
+  if (!forceRefresh && badgeCatalogPromise) {
+    return badgeCatalogPromise;
+  }
+
+  badgeCatalogPromise = (async () => {
+    try {
+      const nextCatalog = await fetchBadgeCatalogFromServer();
+      badgeCatalogCache = nextCatalog;
+      badgeCatalogFetchedAt = Date.now();
+      return nextCatalog;
+    } catch {
+      if (badgeCatalogCache) {
+        return badgeCatalogCache;
+      }
+
+      return emptyBadgeCatalog(false);
+    } finally {
+      badgeCatalogPromise = null;
+    }
+  })();
+
+  return badgeCatalogPromise;
+}
+
+async function mutateBadgeMapping(mutation: BadgeMutation) {
+  const response = (await browser.runtime.sendMessage({
+    type: "linkedin-label:mutate-badge-mapping",
+    mutation,
+  })) as BadgeCatalogResponse | undefined;
+
+  if (!response) {
+    throw new Error("Mutation request returned no response.");
+  }
+
+  if (response.authorized === false) {
+    throw new Error("Your session has expired. Sign in again in the extension popup.");
+  }
+
+  badgeCatalogCache = buildBadgeCatalog(response.mappings);
+  badgeCatalogFetchedAt = Date.now();
+  scheduleSync();
+}
+
+function isProfileLinkedInUrl(value: string) {
+  try {
+    const parsed = new URL(value, "https://www.linkedin.com");
+    const pathname = parsed.pathname.toLowerCase();
+    return pathname.includes("/in/") || pathname.includes("/company/") || pathname.includes("/school/");
+  } catch {
+    return false;
+  }
+}
+
+function extractLinkedInUrl(root: HTMLElement, host: HTMLElement | null) {
+  const anchors: HTMLAnchorElement[] = [];
+  const seen = new Set<HTMLAnchorElement>();
+
+  const addAnchor = (candidate: Element | null) => {
+    if (!(candidate instanceof HTMLAnchorElement) || seen.has(candidate)) {
+      return;
+    }
+
+    seen.add(candidate);
+    anchors.push(candidate);
+  };
+
+  addAnchor(host?.closest("a[href]") ?? null);
+
+  for (const candidate of Array.from(root.querySelectorAll<HTMLAnchorElement>(PROFILE_LINK_SELECTOR))) {
+    addAnchor(candidate);
+  }
+
+  for (const anchor of anchors) {
+    const href = anchor.href || anchor.getAttribute("href");
+
+    if (!href || !isProfileLinkedInUrl(href)) {
+      continue;
+    }
+
+    const normalizedLinkedInUrl = normalizeStoredLinkedInUrl(href);
+
+    if (normalizedLinkedInUrl) {
+      return normalizedLinkedInUrl;
+    }
+  }
+
+  return null;
+}
+
+function findMatchingMapping(
+  catalog: BadgeCatalog,
+  linkedinUrl: string | null,
+  normalizedIdentity: string | null,
+) {
+  if (linkedinUrl) {
+    const byUrlMatch = catalog.byUrl.get(linkedinUrl);
+
+    if (byUrlMatch) {
+      return byUrlMatch;
+    }
+  }
+
+  if (normalizedIdentity) {
+    const byNameMatch = catalog.byName.get(normalizedIdentity);
+
+    if (byNameMatch) {
+      return byNameMatch;
+    }
+  }
+
+  return null;
 }
 
 function isVisible(element: HTMLElement) {
@@ -190,7 +403,7 @@ function isLikelyAvatar(image: HTMLImageElement) {
     return false;
   }
 
-  const alt = normalizeName(image.alt);
+  const alt = normalizeIdentityLabel(image.alt);
 
   if (alt && /(logo|icon|badge|linkedin|trustd)/i.test(alt)) {
     return false;
@@ -213,7 +426,9 @@ function isLikelyName(value: string | null) {
   }
 
   if (
-    /^(Messaging|Focused|Other|Jobs|Unread|Search messages|Sponsored|You|TrustD)$/i.test(value)
+    /^(Messaging|Focused|Other|Jobs|Unread|Search messages|Sponsored|You|TrustD|LinkedIn Label)$/i.test(
+      value,
+    )
   ) {
     return false;
   }
@@ -267,46 +482,24 @@ function isLikelyConversationRow(root: HTMLElement, avatar?: HTMLImageElement) {
   return avatarRect.left - rect.left < 96;
 }
 
-function isRowLikeLayout(element: HTMLElement) {
-  const styles = window.getComputedStyle(element);
-
-  if (styles.display === "grid") {
-    return true;
-  }
-
-  return styles.display === "flex" && styles.flexDirection.startsWith("row");
-}
-
-function isPreviewText(value: string) {
-  if (!value) {
-    return false;
-  }
-
-  if (isLikelyName(normalizeName(value))) {
-    return false;
-  }
-
-  return value.length >= 3;
-}
-
 function readElementIdentity(element: Element | null) {
   if (!element) {
     return null;
   }
 
   if (element instanceof HTMLImageElement) {
-    return normalizeName(element.alt);
+    return normalizeIdentityLabel(element.alt);
   }
 
   if (element instanceof HTMLElement) {
     return (
-      normalizeName(element.getAttribute("aria-label")) ??
-      normalizeName(element.getAttribute("title")) ??
-      normalizeName(element.textContent)
+      normalizeIdentityLabel(element.getAttribute("aria-label")) ??
+      normalizeIdentityLabel(element.getAttribute("title")) ??
+      normalizeIdentityLabel(element.textContent)
     );
   }
 
-  return normalizeName(element.textContent);
+  return normalizeIdentityLabel(element.textContent);
 }
 
 function findIdentityMatch(root: HTMLElement): IdentityMatch | null {
@@ -318,13 +511,14 @@ function findIdentityMatch(root: HTMLElement): IdentityMatch | null {
     if (identity && isLikelyName(identity)) {
       const rect = candidate.getBoundingClientRect();
 
-      if (rect.width > rootRect.width * 0.92 || rect.height > 64) {
+      if (rect.width > rootRect.width * 0.92 || rect.height > 72) {
         continue;
       }
 
       return {
         identity,
-        host: candidate instanceof HTMLElement ? candidate : null,
+        normalizedIdentity: normalizeStoredName(identity),
+        host: candidate,
       };
     }
   }
@@ -335,23 +529,25 @@ function findIdentityMatch(root: HTMLElement): IdentityMatch | null {
     if (identity && isLikelyName(identity)) {
       const rect = candidate.getBoundingClientRect();
 
-      if (rect.width > rootRect.width * 0.92 || rect.height > 64) {
+      if (rect.width > rootRect.width * 0.92 || rect.height > 72) {
         continue;
       }
 
       return {
         identity,
-        host: candidate instanceof HTMLElement ? candidate : null,
+        normalizedIdentity: normalizeStoredName(identity),
+        host: candidate,
       };
     }
   }
 
   for (const line of splitTextLines(root.innerText)) {
-    const identity = normalizeName(line);
+    const identity = normalizeIdentityLabel(line);
 
     if (identity && isLikelyName(identity)) {
       return {
         identity,
+        normalizedIdentity: normalizeStoredName(identity),
         host: null,
       };
     }
@@ -364,9 +560,9 @@ function extractFallbackIdentity(root: HTMLElement) {
   const interactiveElement = root.querySelector<HTMLElement>(TRIGGER_SELECTOR);
   const href = interactiveElement instanceof HTMLAnchorElement ? interactiveElement.href : null;
   const ariaLabel =
-    normalizeName(root.getAttribute("aria-label")) ??
-    normalizeName(interactiveElement?.getAttribute("aria-label"));
-  const text = normalizeName(root.textContent?.split("\n")[0] ?? null);
+    normalizeIdentityLabel(root.getAttribute("aria-label")) ??
+    normalizeIdentityLabel(interactiveElement?.getAttribute("aria-label"));
+  const text = normalizeIdentityLabel(root.textContent?.split("\n")[0] ?? null);
 
   return ariaLabel ?? href ?? text ?? `conversation-${hashString(root.innerText || root.outerHTML)}`;
 }
@@ -467,247 +663,7 @@ function getPlacementHost(root: HTMLElement) {
   return root;
 }
 
-function findPreviewHost(root: HTMLElement, host: HTMLElement | null) {
-  const rootRect = root.getBoundingClientRect();
-  const hostRect = host?.getBoundingClientRect() ?? null;
-  let fallback: { candidate: HTMLElement; score: number } | null = null;
-
-  if (host) {
-    let current: HTMLElement | null = host;
-
-    while (current && current !== root) {
-      let sibling = current.nextElementSibling;
-
-      while (sibling) {
-        if (sibling instanceof HTMLElement && isVisible(sibling)) {
-          const siblingText = normalizeWhitespace(sibling.innerText || sibling.textContent || "");
-          const siblingRect = sibling.getBoundingClientRect();
-
-          if (
-            isPreviewText(siblingText) &&
-            siblingRect.width >= 40 &&
-            siblingRect.width <= rootRect.width * 0.82
-          ) {
-            return sibling;
-          }
-
-          for (const nested of Array.from(sibling.querySelectorAll<HTMLElement>("span, div, p"))) {
-            if (!isVisible(nested)) {
-              continue;
-            }
-
-            const nestedText = normalizeWhitespace(nested.innerText || nested.textContent || "");
-            const nestedRect = nested.getBoundingClientRect();
-
-            if (
-              isPreviewText(nestedText) &&
-              nestedRect.width >= 40 &&
-              nestedRect.width <= rootRect.width * 0.82
-            ) {
-              return nested;
-            }
-          }
-        }
-
-        sibling = sibling.nextElementSibling;
-      }
-
-      current = current.parentElement;
-    }
-  }
-
-  for (const candidate of Array.from(root.querySelectorAll<HTMLElement>(PREVIEW_SELECTORS))) {
-    if (candidate === host || !isVisible(candidate)) {
-      continue;
-    }
-
-    const text = normalizeWhitespace(candidate.innerText || candidate.textContent || "");
-
-    if (!isPreviewText(text)) {
-      continue;
-    }
-
-    const rect = candidate.getBoundingClientRect();
-
-    if (rect.width < 60 || rect.width > rootRect.width * 0.82) {
-      continue;
-    }
-
-    let score = rect.top;
-
-    if (hostRect) {
-      if (rect.top + 2 < hostRect.bottom) {
-        continue;
-      }
-
-      if (Math.abs(rect.left - hostRect.left) > 28) {
-        continue;
-      }
-
-      score = (rect.top - hostRect.bottom) + Math.abs(rect.left - hostRect.left);
-    }
-
-    if (!fallback || score < fallback.score) {
-      fallback = { candidate, score };
-    }
-  }
-
-  if (fallback) {
-    return fallback.candidate;
-  }
-
-  if (!hostRect) {
-    return null;
-  }
-
-  for (const candidate of Array.from(root.querySelectorAll<HTMLElement>("span, div, p"))) {
-    if (candidate === host || !isVisible(candidate)) {
-      continue;
-    }
-
-    const text = normalizeWhitespace(candidate.innerText || candidate.textContent || "");
-
-    if (!isPreviewText(text)) {
-      continue;
-    }
-
-    const rect = candidate.getBoundingClientRect();
-
-    if (rect.height > 48 || rect.width < 40 || rect.width > rootRect.width * 0.82) {
-      continue;
-    }
-
-    if (rect.top + 2 < hostRect.bottom) {
-      continue;
-    }
-
-    if (Math.abs(rect.left - hostRect.left) > 28) {
-      continue;
-    }
-
-    const score = (rect.top - hostRect.bottom) + Math.abs(rect.left - hostRect.left);
-
-    if (!fallback || score < fallback.score) {
-      fallback = { candidate, score };
-    }
-  }
-
-  if (fallback) {
-    return fallback.candidate;
-  }
-
-  return null;
-}
-
-function findDividerHost(root: HTMLElement) {
-  const rootRect = root.getBoundingClientRect();
-  let best: { element: HTMLElement; score: number } | null = null;
-
-  for (const candidate of Array.from(root.querySelectorAll<HTMLElement>("hr, div, span"))) {
-    if (!isVisible(candidate) || candidate.querySelector(LABEL_ROW_SELECTOR)) {
-      continue;
-    }
-
-    const rect = candidate.getBoundingClientRect();
-
-    if (rect.height > 4 || rect.width < rootRect.width * 0.35) {
-      continue;
-    }
-
-    const score = (rootRect.bottom - rect.bottom) + Math.abs(rect.left - rootRect.left);
-
-    if (!best || score < best.score) {
-      best = { element: candidate, score };
-    }
-  }
-
-  return best?.element ?? null;
-}
-
-function findBadgeHost(root: HTMLElement, host: HTMLElement | null) {
-  if (host) {
-    const rootRect = root.getBoundingClientRect();
-    let current: HTMLElement | null = host;
-    let fallback: HTMLElement | null = null;
-
-    while (current && current !== root) {
-      const parentElement: HTMLElement | null = current.parentElement;
-
-      if (!parentElement || parentElement === root) {
-        break;
-      }
-
-      const textLines = splitTextLines(parentElement.innerText);
-      const rect = parentElement.getBoundingClientRect();
-      const leftInset = rect.left - rootRect.left;
-      const widthRatio = rect.width / rootRect.width;
-
-      if (leftInset >= 40 && widthRatio <= 0.82) {
-        fallback = parentElement;
-      }
-
-      if (textLines.length >= 2 && !isRowLikeLayout(parentElement) && leftInset >= 40 && widthRatio <= 0.82) {
-        return parentElement;
-      }
-
-      current = parentElement;
-    }
-
-    if (fallback) {
-      return fallback;
-    }
-  }
-
-  return root;
-}
-
-function findTextGroupHost(
-  root: HTMLElement,
-  host: HTMLElement | null,
-  previewHost: HTMLElement | null,
-) {
-  const rootRect = root.getBoundingClientRect();
-
-  if (host && previewHost) {
-    const hostAncestors = new Set<HTMLElement>();
-    let current: HTMLElement | null = host;
-
-    while (current && current !== root) {
-      hostAncestors.add(current);
-      current = current.parentElement;
-    }
-
-    current = previewHost;
-
-    while (current && current !== root) {
-      if (hostAncestors.has(current)) {
-        const rect = current.getBoundingClientRect();
-        const leftInset = rect.left - rootRect.left;
-        const widthRatio = rect.width / rootRect.width;
-
-        if (!isRowLikeLayout(current) && leftInset >= 40 && widthRatio <= 0.82) {
-          return current;
-        }
-      }
-
-      current = current.parentElement;
-    }
-  }
-
-  return findBadgeHost(root, host);
-}
-
-function findTopLevelChildWithin(hostContainer: HTMLElement, host: HTMLElement) {
-  let current: HTMLElement = host;
-
-  while (current.parentElement && current.parentElement !== hostContainer) {
-    current = current.parentElement;
-  }
-
-  return current;
-}
-
-function placeContainer(root: HTMLElement, host: HTMLElement | null, container: HTMLElement) {
+function placeConversationContainer(root: HTMLElement, host: HTMLElement | null, container: HTMLElement) {
   const placementHost = getPlacementHost(root);
   const hostRect = host?.getBoundingClientRect() ?? null;
   const placementHostRect = placementHost.getBoundingClientRect();
@@ -729,14 +685,589 @@ function placeContainer(root: HTMLElement, host: HTMLElement | null, container: 
 
   placementHost.classList.add("linkedin-label-card");
   placementHost.style.setProperty("--linkedin-label-left", `${leftOffset}px`);
-  container.classList.remove("linkedin-label-row--inline");
   container.classList.add("linkedin-label-row--stacked");
-  container.style.marginLeft = "";
   placementHost.prepend(container);
 }
 
-function renderBadges(root: HTMLElement, host: HTMLElement | null, badges: Badge[]) {
-  const signature = badges.map((badge) => badge.id).join("|");
+function clearConversationSurface(root: HTMLElement) {
+  getLabelContainer(root)?.remove();
+  root.classList.remove("linkedin-label-card");
+  root.style.removeProperty("--linkedin-label-left");
+
+  for (const candidate of Array.from(root.querySelectorAll<HTMLElement>(PREFERRED_PLACEMENT_HOST_SELECTOR))) {
+    candidate.classList.remove("linkedin-label-card");
+    candidate.style.removeProperty("--linkedin-label-left");
+  }
+}
+
+function getDetailsPanelContainer(host: HTMLElement) {
+  return host.querySelector<HTMLElement>(PANEL_CARD_SELECTOR);
+}
+
+function clearDetailsPanels() {
+  for (const panel of Array.from(document.querySelectorAll<HTMLElement>(PANEL_CARD_SELECTOR))) {
+    panel.remove();
+  }
+}
+
+function isUserTagActive(tag: UserTag, now = new Date()) {
+  if (tag.kind !== "temporary" || !tag.expiresAt) {
+    return true;
+  }
+
+  return new Date(tag.expiresAt).getTime() > now.getTime();
+}
+
+function buildUserTagBadge(tag: UserTag): Badge {
+  const toneOptions: readonly Badge["tone"][] = ["neutral", "positive", "warm"];
+  const tone = tag.kind === "temporary" ? "warm" : toneOptions[hashString(tag.label) % 3] ?? "neutral";
+
+  return {
+    id: `user-tag-${tag.id}`,
+    label: tag.label,
+    tone,
+  } satisfies Badge;
+}
+
+function buildFollowUpBadge(followUp: FollowUp | null, now = new Date()) {
+  if (!followUp) {
+    return null;
+  }
+
+  const dueAt = new Date(followUp.dueAt);
+  const dueAtMs = dueAt.getTime();
+
+  if (Number.isNaN(dueAtMs)) {
+    return null;
+  }
+
+  const remindAtMs = dueAtMs - Math.max(0, followUp.remindLeadDays) * DAY_IN_MS;
+  const nowMs = now.getTime();
+
+  if (nowMs < remindAtMs) {
+    return null;
+  }
+
+  if (nowMs >= dueAtMs) {
+    return {
+      id: "follow-up-due",
+      label: "⌛ Follow Up",
+      tone: "critical",
+    } satisfies Badge;
+  }
+
+  const daysLeft = Math.max(1, Math.ceil((dueAtMs - nowMs) / DAY_IN_MS));
+
+  return {
+    id: "follow-up-soon",
+    label: `⌛ ${daysLeft}d`,
+    tone: "warm",
+  } satisfies Badge;
+}
+
+function describeFollowUpSchedule(followUp: FollowUp) {
+  return `Follow-up due ${new Date(followUp.dueAt).toLocaleDateString()} and showing ${followUp.remindLeadDays} day(s) early.`;
+}
+
+function buildRenderableChips(mapping: BadgeMapping, now = new Date()) {
+  const chips: RenderableChip[] = mapping.badges.map((badge) => ({
+    badge,
+    key: `badge:${badge.id}`,
+    note: null,
+    removeMutation: null,
+  }));
+
+  for (const tag of mapping.userTags) {
+    if (!isUserTagActive(tag, now)) {
+      continue;
+    }
+
+    chips.push({
+      badge: buildUserTagBadge(tag),
+      key: `tag:${tag.id}`,
+      note:
+        tag.kind === "temporary" && tag.expiresAt
+          ? `until ${new Date(tag.expiresAt).toLocaleDateString()}`
+          : null,
+      removeMutation: {
+        type: "delete-tag",
+        mappingId: mapping.id,
+        tagId: tag.id,
+      },
+    });
+  }
+
+  const followUpBadge = buildFollowUpBadge(mapping.followUp, now);
+
+  if (followUpBadge) {
+    chips.push({
+      badge: followUpBadge,
+      key: "follow-up",
+      note: null,
+      removeMutation: {
+        type: "clear-follow-up",
+        mappingId: mapping.id,
+      },
+    });
+  }
+
+  return chips;
+}
+
+function buildSurfaceSignature(mapping: BadgeMapping) {
+  const now = new Date();
+  const chips = buildRenderableChips(mapping, now);
+
+  return JSON.stringify({
+    id: mapping.id,
+    chips: chips.map((chip) => ({
+      key: chip.key,
+      label: chip.badge.label,
+      tone: chip.badge.tone,
+      note: chip.note,
+      removable: Boolean(chip.removeMutation),
+    })),
+    followUpSummary: mapping.followUp ? describeFollowUpSchedule(mapping.followUp) : null,
+  });
+}
+
+function buildSurfaceSignatureForContext(mapping: BadgeMapping | null, context: ActionContext) {
+  if (mapping) {
+    return buildSurfaceSignature(mapping);
+  }
+
+  return JSON.stringify({
+    id: context.surfaceKey,
+    chips: [],
+    followUpSummary: null,
+  });
+}
+
+function stopInteraction(event: Event) {
+  event.preventDefault();
+  event.stopPropagation();
+}
+
+function shieldInteractiveElement(element: HTMLElement) {
+  for (const eventName of ["pointerdown", "mousedown", "mouseup"]) {
+    element.addEventListener(eventName, stopInteraction);
+  }
+}
+
+function closeActiveMenu() {
+  if (!activeMenuContainer) {
+    activeMenuPopover?.remove();
+    activeMenuPopover = null;
+    return;
+  }
+
+  activeMenuContainer.classList.remove("linkedin-label-actions--open");
+  activeMenuContainer = null;
+  activeMenuPopover?.remove();
+  activeMenuPopover = null;
+}
+
+function closeActiveModal() {
+  activeModal?.remove();
+  activeModal = null;
+}
+
+async function ensureMappingId(context: ActionContext) {
+  if (context.mappingId) {
+    return context.mappingId;
+  }
+
+  const mapping = await ensureBadgeMapping({
+    linkedinUrl: context.linkedinUrl,
+    name: context.name,
+  });
+
+  return mapping.id;
+}
+
+function openFormModal({
+  fields,
+  onSubmit,
+  submitLabel,
+  title,
+}: {
+  fields: ModalField[];
+  onSubmit: (values: Record<string, string>) => Promise<void>;
+  submitLabel: string;
+  title: string;
+}) {
+  closeActiveModal();
+
+  const overlay = document.createElement("div");
+  overlay.className = "linkedin-label-modal-backdrop";
+
+  const dialog = document.createElement("div");
+  dialog.className = "linkedin-label-modal";
+
+  const heading = document.createElement("h3");
+  heading.className = "linkedin-label-modal__title";
+  heading.textContent = title;
+
+  const error = document.createElement("p");
+  error.className = "linkedin-label-modal__error";
+
+  const form = document.createElement("form");
+  form.className = "linkedin-label-modal__form";
+
+  for (const field of fields) {
+    const row = document.createElement("label");
+    row.className = "linkedin-label-modal__field";
+    row.textContent = field.label;
+
+    const input = document.createElement("input");
+    input.name = field.name;
+    input.placeholder = field.placeholder ?? "";
+    input.required = field.required ?? true;
+    input.type = field.type;
+
+    if (field.defaultValue !== undefined) {
+      input.value = field.defaultValue;
+    }
+
+    if (field.min !== undefined && field.type === "number") {
+      input.min = String(field.min);
+      input.step = "1";
+    }
+
+    row.append(input);
+    form.append(row);
+  }
+
+  const actions = document.createElement("div");
+  actions.className = "linkedin-label-modal__actions";
+
+  const cancelButton = document.createElement("button");
+  cancelButton.className = "linkedin-label-modal__button linkedin-label-modal__button--secondary";
+  cancelButton.textContent = "Cancel";
+  cancelButton.type = "button";
+  cancelButton.addEventListener("click", () => {
+    closeActiveModal();
+  });
+
+  const submitButton = document.createElement("button");
+  submitButton.className = "linkedin-label-modal__button linkedin-label-modal__button--primary";
+  submitButton.textContent = submitLabel;
+  submitButton.type = "submit";
+
+  actions.append(cancelButton, submitButton);
+  form.append(actions);
+  dialog.append(heading, error, form);
+  overlay.append(dialog);
+
+  overlay.addEventListener("click", (event) => {
+    if (event.target === overlay) {
+      closeActiveModal();
+    }
+  });
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    error.textContent = "";
+    submitButton.disabled = true;
+    cancelButton.disabled = true;
+
+    try {
+      const formData = new FormData(form);
+      const values = Object.fromEntries(
+        fields.map((field) => [field.name, String(formData.get(field.name) ?? "")]),
+      ) as Record<string, string>;
+      await onSubmit(values);
+      closeActiveModal();
+    } catch (submissionError) {
+      error.textContent =
+        submissionError instanceof Error ? submissionError.message : "Unable to save changes.";
+      submitButton.disabled = false;
+      cancelButton.disabled = false;
+    }
+  });
+
+  document.body.append(overlay);
+  activeModal = overlay;
+
+  const firstInput = form.querySelector<HTMLInputElement>("input");
+  firstInput?.focus();
+}
+
+function openAddTagModal(context: ActionContext) {
+  openFormModal({
+    title: "Add tag",
+    submitLabel: "Save tag",
+    fields: [
+      {
+        label: "Tag",
+        name: "label",
+        placeholder: "Warm intro",
+        type: "text",
+      },
+    ],
+    onSubmit: async (values) => {
+      const label = normalizeWhitespace(values.label ?? "");
+
+      if (!label) {
+        throw new Error("Enter a tag label.");
+      }
+
+      const mappingId = await ensureMappingId(context);
+      await mutateBadgeMapping({
+        type: "add-tag",
+        mappingId,
+        label,
+      });
+    },
+  });
+}
+
+function openAddTemporaryTagModal(context: ActionContext) {
+  openFormModal({
+    title: "Add temporary tag",
+    submitLabel: "Save temporary tag",
+    fields: [
+      {
+        label: "Tag",
+        name: "label",
+        placeholder: "Hiring soon",
+        type: "text",
+      },
+      {
+        defaultValue: "7",
+        label: "Days to keep it",
+        min: 1,
+        name: "days",
+        type: "number",
+      },
+    ],
+    onSubmit: async (values) => {
+      const label = normalizeWhitespace(values.label ?? "");
+      const days = Number.parseInt(values.days ?? "", 10);
+
+      if (!label) {
+        throw new Error("Enter a temporary tag label.");
+      }
+
+      if (!Number.isInteger(days) || days <= 0) {
+        throw new Error("Temporary tags need a whole number of days.");
+      }
+
+      const mappingId = await ensureMappingId(context);
+      await mutateBadgeMapping({
+        type: "add-temporary-tag",
+        mappingId,
+        label,
+        days,
+      });
+    },
+  });
+}
+
+function openFollowUpModal(context: ActionContext) {
+  openFormModal({
+    title: "Add follow-up",
+    submitLabel: "Save follow-up",
+    fields: [
+      {
+        defaultValue: "7",
+        label: "In how many days",
+        min: 1,
+        name: "dueInDays",
+        type: "number",
+      },
+      {
+        defaultValue: "2",
+        label: "Show how many days early",
+        min: 0,
+        name: "remindLeadDays",
+        type: "number",
+      },
+    ],
+    onSubmit: async (values) => {
+      const dueInDays = Number.parseInt(values.dueInDays ?? "", 10);
+      const remindLeadDays = Number.parseInt(values.remindLeadDays ?? "", 10);
+
+      if (!Number.isInteger(dueInDays) || dueInDays <= 0) {
+        throw new Error("Follow-up days must be a whole number greater than zero.");
+      }
+
+      if (!Number.isInteger(remindLeadDays) || remindLeadDays < 0) {
+        throw new Error("Early reminder days must be zero or more.");
+      }
+
+      if (remindLeadDays > dueInDays) {
+        throw new Error("Early reminder days cannot exceed the follow-up days.");
+      }
+
+      const mappingId = await ensureMappingId(context);
+      await mutateBadgeMapping({
+        type: "set-follow-up",
+        mappingId,
+        dueInDays,
+        remindLeadDays,
+      });
+    },
+  });
+}
+
+function positionMenuPopover(menu: HTMLElement, anchor: HTMLElement) {
+  const anchorRect = anchor.getBoundingClientRect();
+  const menuRect = menu.getBoundingClientRect();
+  const viewportPadding = 8;
+  let left = anchorRect.right - menuRect.width;
+  let top = anchorRect.bottom + 6;
+
+  if (left < viewportPadding) {
+    left = viewportPadding;
+  }
+
+  if (left + menuRect.width > window.innerWidth - viewportPadding) {
+    left = Math.max(viewportPadding, window.innerWidth - viewportPadding - menuRect.width);
+  }
+
+  if (top + menuRect.height > window.innerHeight - viewportPadding) {
+    top = Math.max(viewportPadding, anchorRect.top - menuRect.height - 6);
+  }
+
+  menu.style.left = `${left}px`;
+  menu.style.top = `${top}px`;
+}
+
+function buildActionMenuPopover(context: ActionContext, anchorButton: HTMLElement) {
+  const menu = document.createElement("div");
+  menu.className = "linkedin-label-actions__menu";
+  shieldInteractiveElement(menu);
+
+  const createMenuItem = (label: string, onClick: () => void) => {
+    const item = document.createElement("button");
+    item.className = "linkedin-label-actions__item";
+    item.textContent = label;
+    item.type = "button";
+    shieldInteractiveElement(item);
+    item.addEventListener("click", (event) => {
+      stopInteraction(event);
+      closeActiveMenu();
+      onClick();
+    });
+    return item;
+  };
+
+  menu.append(
+    createMenuItem("Add tag", () => {
+      openAddTagModal(context);
+    }),
+    createMenuItem("Add follow up", () => {
+      openFollowUpModal(context);
+    }),
+    createMenuItem("Add temporary tag", () => {
+      openAddTemporaryTagModal(context);
+    }),
+  );
+
+  document.body.append(menu);
+  positionMenuPopover(menu, anchorButton);
+  return menu;
+}
+
+function createActionButtonIcon() {
+  const namespace = "http://www.w3.org/2000/svg";
+  const icon = document.createElementNS(namespace, "svg");
+  icon.setAttribute("viewBox", "0 0 16 16");
+  icon.setAttribute("aria-hidden", "true");
+  icon.setAttribute("focusable", "false");
+
+  const vertical = document.createElementNS(namespace, "path");
+  vertical.setAttribute("d", "M8 3.5v9");
+
+  const horizontal = document.createElementNS(namespace, "path");
+  horizontal.setAttribute("d", "M3.5 8h9");
+
+  icon.append(vertical, horizontal);
+  return icon;
+}
+
+function buildActionMenu(context: ActionContext) {
+  const wrapper = document.createElement("div");
+  wrapper.className = "linkedin-label-actions";
+  shieldInteractiveElement(wrapper);
+
+  const button = document.createElement("button");
+  button.className = "linkedin-label-actions__button";
+  button.setAttribute("aria-label", "Actions");
+  button.title = "Actions";
+  button.type = "button";
+  button.append(createActionButtonIcon());
+  shieldInteractiveElement(button);
+
+  button.addEventListener("click", (event) => {
+    stopInteraction(event);
+
+    if (activeMenuContainer === wrapper) {
+      closeActiveMenu();
+      return;
+    }
+
+    closeActiveMenu();
+    wrapper.classList.add("linkedin-label-actions--open");
+    activeMenuContainer = wrapper;
+    activeMenuPopover = buildActionMenuPopover(context, button);
+  });
+
+  wrapper.append(button);
+  return wrapper;
+}
+
+function createChipElement(chip: RenderableChip) {
+  const element = document.createElement("span");
+  element.className = `linkedin-label-chip linkedin-label-chip--${chip.badge.tone}`;
+
+  const label = document.createElement("span");
+  label.textContent = chip.badge.label;
+  element.append(label);
+
+  if (chip.note) {
+    const note = document.createElement("span");
+    note.className = "linkedin-label-chip__note";
+    note.textContent = chip.note;
+    element.append(note);
+  }
+
+  if (chip.removeMutation) {
+    element.classList.add("linkedin-label-chip--removable");
+
+    const dismissButton = document.createElement("button");
+    dismissButton.className = "linkedin-label-chip__dismiss";
+    dismissButton.textContent = "x";
+    dismissButton.type = "button";
+    shieldInteractiveElement(dismissButton);
+    dismissButton.addEventListener("click", async (event) => {
+      stopInteraction(event);
+      dismissButton.disabled = true;
+
+      try {
+        await mutateBadgeMapping(chip.removeMutation as BadgeMutation);
+      } catch (mutationError) {
+        dismissButton.disabled = false;
+        window.alert(
+          mutationError instanceof Error ? mutationError.message : "Unable to update that tag.",
+        );
+      }
+    });
+
+    element.append(dismissButton);
+  }
+
+  return element;
+}
+
+function renderConversationSurface(
+  root: HTMLElement,
+  host: HTMLElement | null,
+  mapping: BadgeMapping | null,
+  context: ActionContext,
+) {
+  const signature = buildSurfaceSignatureForContext(mapping, context);
   let container = getLabelContainer(root);
 
   if (!container) {
@@ -745,42 +1276,217 @@ function renderBadges(root: HTMLElement, host: HTMLElement | null, badges: Badge
     container.dataset.linkedinLabelRow = "true";
   }
 
-  placeContainer(root, host, container);
+  placeConversationContainer(root, host, container);
 
   if (container.dataset.linkedinLabelSignature === signature) {
     return;
   }
 
   container.dataset.linkedinLabelSignature = signature;
-  container.replaceChildren(
-    ...badges.map((badge) => {
-      const chip = document.createElement("span");
-      chip.className = `linkedin-label-chip linkedin-label-chip--${badge.tone}`;
-      chip.textContent = badge.label;
-      return chip;
-    }),
-  );
+
+  const chipGroup = document.createElement("div");
+  chipGroup.className = "linkedin-label-chip-group";
+
+  if (mapping) {
+    for (const chip of buildRenderableChips(mapping)) {
+      chipGroup.append(createChipElement(chip));
+    }
+  }
+
+  const actionMenu = buildActionMenu({
+    ...context,
+    mappingId: mapping?.id ?? context.mappingId,
+  });
+
+  if (chipGroup.childElementCount > 0) {
+    container.replaceChildren(chipGroup, actionMenu);
+    return;
+  }
+
+  container.replaceChildren(actionMenu);
 }
 
-function syncLabels() {
-  syncScheduled = false;
+function getDetailsPanelHost() {
+  let best: { element: HTMLElement; score: number } | null = null;
 
-  for (const root of getConversationCandidates()) {
-    const identityMatch = findIdentityMatch(root);
-    const identity = identityMatch?.identity ?? extractFallbackIdentity(root);
-    const badges = getMockBadges(identity);
+  for (const candidate of Array.from(document.querySelectorAll<HTMLElement>(DETAILS_PANEL_SELECTOR))) {
+    if (!isVisible(candidate) || candidate.matches(PANEL_CARD_SELECTOR)) {
+      continue;
+    }
 
-    renderBadges(root, identityMatch?.host ?? null, badges);
+    if (candidate.closest(CONVERSATION_ROOT_SELECTOR)) {
+      continue;
+    }
+
+    const rect = candidate.getBoundingClientRect();
+
+    if (rect.width < 220 || rect.width > 520 || rect.height < 180 || rect.left < window.innerWidth * 0.52) {
+      continue;
+    }
+
+    const hasProfileLink = candidate.querySelector(PROFILE_LINK_SELECTOR) !== null;
+    const identity = findIdentityMatch(candidate);
+
+    if (!hasProfileLink && !identity) {
+      continue;
+    }
+
+    const score = (hasProfileLink ? 200 : 0) + rect.width + rect.height - rect.left;
+
+    if (!best || score > best.score) {
+      best = { element: candidate, score };
+    }
+  }
+
+  return best?.element ?? null;
+}
+
+function renderDetailsPanel(host: HTMLElement, mapping: BadgeMapping | null, context: ActionContext) {
+  const signature = buildSurfaceSignatureForContext(mapping, context);
+  let container = getDetailsPanelContainer(host);
+
+  if (!container) {
+    container = document.createElement("section");
+    container.className = "linkedin-label-panel";
+    container.dataset.linkedinLabelPanel = "true";
+    host.prepend(container);
+  }
+
+  if (container.dataset.linkedinLabelSignature === signature) {
+    return;
+  }
+
+  container.dataset.linkedinLabelSignature = signature;
+
+  const header = document.createElement("div");
+  header.className = "linkedin-label-panel__header";
+
+  const titleBlock = document.createElement("div");
+
+  const eyebrow = document.createElement("p");
+  eyebrow.className = "linkedin-label-panel__eyebrow";
+  eyebrow.textContent = "LinkedIn Label";
+
+  const title = document.createElement("h3");
+  title.className = "linkedin-label-panel__title";
+  title.textContent = mapping?.name ?? context.name ?? context.linkedinUrl ?? "Conversation";
+
+  titleBlock.append(eyebrow, title);
+  header.append(
+    titleBlock,
+    buildActionMenu({
+      ...context,
+      mappingId: mapping?.id ?? context.mappingId,
+    }),
+  );
+
+  const chipGroup = document.createElement("div");
+  chipGroup.className = "linkedin-label-chip-group linkedin-label-chip-group--panel";
+
+  if (mapping) {
+    for (const chip of buildRenderableChips(mapping)) {
+      chipGroup.append(createChipElement(chip));
+    }
+  }
+
+  const meta = document.createElement("div");
+  meta.className = "linkedin-label-panel__meta";
+  meta.textContent = mapping?.followUp
+    ? describeFollowUpSchedule(mapping.followUp)
+    : "Use the action menu to add local tags or a follow-up reminder for this conversation.";
+
+  container.replaceChildren(header, chipGroup, meta);
+}
+
+function syncDetailsPanel(catalog: BadgeCatalog) {
+  const host = getDetailsPanelHost();
+
+  if (!host) {
+    clearDetailsPanels();
+    return;
+  }
+
+  const identityMatch = findIdentityMatch(host);
+  const normalizedIdentity =
+    identityMatch?.normalizedIdentity ?? normalizeStoredName(extractFallbackIdentity(host));
+  const linkedinUrl = extractLinkedInUrl(host, identityMatch?.host ?? null);
+  const mapping = findMatchingMapping(catalog, linkedinUrl, normalizedIdentity);
+  const context: ActionContext = {
+    linkedinUrl,
+    mappingId: mapping?.id ?? null,
+    name: identityMatch?.identity ?? null,
+    surfaceKey: linkedinUrl ?? normalizedIdentity ?? "details-panel",
+  };
+
+  if (!mapping && !context.name && !context.linkedinUrl) {
+    clearDetailsPanels();
+    return;
+  }
+
+  renderDetailsPanel(host, mapping, context);
+
+  for (const panel of Array.from(document.querySelectorAll<HTMLElement>(PANEL_CARD_SELECTOR))) {
+    if (panel.parentElement !== host) {
+      panel.remove();
+    }
   }
 }
 
-function scheduleSync() {
-  if (syncScheduled) {
+async function syncLabels() {
+  syncInFlight = true;
+  const shouldForceCatalogRefresh = forceCatalogRefresh;
+  forceCatalogRefresh = false;
+
+  try {
+    const catalog = await getBadgeCatalog(shouldForceCatalogRefresh);
+
+    for (const root of getConversationCandidates()) {
+      const identityMatch = findIdentityMatch(root);
+      const normalizedIdentity =
+        identityMatch?.normalizedIdentity ?? normalizeStoredName(extractFallbackIdentity(root));
+      const linkedinUrl = extractLinkedInUrl(root, identityMatch?.host ?? null);
+      const mapping = catalog.authorized
+        ? findMatchingMapping(catalog, linkedinUrl, normalizedIdentity)
+        : null;
+      const context: ActionContext = {
+        linkedinUrl,
+        mappingId: mapping?.id ?? null,
+        name: identityMatch?.identity ?? null,
+        surfaceKey: linkedinUrl ?? normalizedIdentity ?? extractFallbackIdentity(root),
+      };
+
+      if (mapping || context.name || context.linkedinUrl) {
+        renderConversationSurface(root, identityMatch?.host ?? null, mapping, context);
+        continue;
+      }
+
+      clearConversationSurface(root);
+    }
+
+    syncDetailsPanel(catalog);
+  } finally {
+    syncInFlight = false;
+
+    if (rerunRequested) {
+      rerunRequested = false;
+      scheduleSync(forceCatalogRefresh);
+    }
+  }
+}
+
+function scheduleSync(shouldForceCatalogRefresh = false) {
+  forceCatalogRefresh = forceCatalogRefresh || shouldForceCatalogRefresh;
+
+  if (syncScheduled || syncInFlight) {
+    rerunRequested = true;
     return;
   }
 
   syncScheduled = true;
-  requestAnimationFrame(syncLabels);
+  requestAnimationFrame(() => {
+    syncScheduled = false;
+    void syncLabels();
+  });
 }
 
 const observer = new MutationObserver(() => {
@@ -790,6 +1496,54 @@ const observer = new MutationObserver(() => {
 if (document.body) {
   observer.observe(document.body, { childList: true, subtree: true });
 }
+
+document.addEventListener(
+  "click",
+  (event) => {
+    const target = event.target;
+
+    if (!(target instanceof Node)) {
+      closeActiveMenu();
+      return;
+    }
+
+    if (activeMenuContainer && !activeMenuContainer.contains(target)) {
+      closeActiveMenu();
+    }
+  },
+  true,
+);
+
+window.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    closeActiveMenu();
+    closeActiveModal();
+  }
+});
+
+window.addEventListener("resize", () => {
+  closeActiveMenu();
+});
+
+document.addEventListener(
+  "scroll",
+  () => {
+    closeActiveMenu();
+  },
+  true,
+);
+
+window.setInterval(() => {
+  scheduleSync();
+}, 60_000);
+
+browser.storage.onChanged.addListener((changes) => {
+  if (changes.badgeMappings || changes.mappingVersion) {
+    badgeCatalogCache = null;
+    badgeCatalogFetchedAt = 0;
+    scheduleSync(true);
+  }
+});
 
 window.addEventListener("load", () => {
   scheduleSync();

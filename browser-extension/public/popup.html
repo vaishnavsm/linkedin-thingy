@@ -13,61 +13,64 @@
           <span class="dot"></span>
           <strong>LinkedIn Label</strong>
         </div>
-        <div class="row">
-          <a id="open-server" class="link" href="#" target="_blank" rel="noreferrer">
-            Open
-          </a>
-          <button id="clear-token" class="ghost" type="button">Clear</button>
+        <div class="mini-row">
+          <span class="muted">Storage</span>
+          <span id="storage-state" class="chip">Local storage</span>
         </div>
       </header>
 
-      <form id="auth-form" class="stack">
-        <label class="field">
-          <span>Server</span>
-          <input id="base-url" name="baseUrl" type="url" required />
-        </label>
+      <section class="panel stack">
+        <div class="note">
+          Mappings, tags, temporary tags, and follow-ups are now stored inside the extension. Use
+          the LinkedIn page action menu to add tags and follow-ups to a matched profile.
+        </div>
+      </section>
+
+      <form id="mapping-form" class="panel stack">
+        <div class="section-title">Create or update mapping</div>
 
         <label class="field">
-          <span>Username</span>
-          <input id="username" name="username" autocomplete="username" required />
-        </label>
-
-        <label class="field">
-          <span>Password</span>
+          <span>LinkedIn URL</span>
           <input
-            id="password"
-            name="password"
-            type="password"
-            autocomplete="current-password"
+            id="linkedin-url"
+            name="linkedinUrl"
+            type="url"
+            placeholder="https://www.linkedin.com/in/ada-lovelace/"
             required
           />
         </label>
 
+        <label class="field">
+          <span>Fallback name</span>
+          <input id="fallback-name" name="name" placeholder="Ada Lovelace" />
+        </label>
+
+        <label class="field">
+          <span>Badges</span>
+          <input id="badges" name="badges" placeholder="Priority, Warm, VIP" required />
+        </label>
+
         <div class="row">
-          <button id="sign-in" class="primary" type="submit">Sign in</button>
-          <button id="fetch-data" class="secondary" type="button">Fetch</button>
+          <button class="primary" type="submit">Save</button>
+          <button id="reset-form" class="secondary" type="button">Reset</button>
+          <button id="refresh-data" class="ghost" type="button">Refresh</button>
         </div>
       </form>
 
       <section class="panel stack">
-        <div class="note">
-          Mock LinkedIn chat badges run locally without auth. Sign-in is only for backend testing.
-        </div>
-      </section>
-
-      <section class="panel stack">
         <div class="mini-row">
-          <span class="muted">State</span>
-          <span id="token-state" class="chip">No token</span>
+          <span class="muted">Catalog</span>
+          <strong id="viewer">Local extension storage</strong>
+        </div>
+        <div class="mini-row">
+          <span class="muted">Count</span>
+          <span id="count" class="chip">0 mappings</span>
         </div>
         <div id="status" class="status"></div>
       </section>
 
       <section class="panel stack">
-        <div class="mini-row">
-          <span class="muted">Viewer</span>
-          <strong id="viewer">-</strong>
-        </div>
+        <div class="section-title">Saved mappings</div>
         <ul id="results" class="results"></ul>
       </section>
     </main>

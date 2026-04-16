@@ -21,6 +21,7 @@ type IdentityMatch = {
 
 type BadgeCatalog = {
   authorized: boolean;
+  mappings: BadgeMapping[];
   byUrl: Map<string, BadgeMapping>;
   byName: Map<string, BadgeMapping>;
 };
@@ -51,6 +52,7 @@ type ModalField = {
 
 const LABEL_ROW_SELECTOR = '[data-linkedin-label-row="true"]';
 const PANEL_CARD_SELECTOR = '[data-linkedin-label-panel="true"]';
+const FILTER_BAR_SELECTOR = '[data-linkedin-label-filter="true"]';
 const PROFILE_LINK_SELECTOR = [
   'a[href*="/in/"]',
   'a[href*="/company/"]',
@@ -111,6 +113,9 @@ const NAME_SELECTORS = [
 ].join(",");
 const BADGE_CACHE_TTL_MS = 60_000;
 const DAY_IN_MS = 24 * 60 * 60 * 1000;
+const MESSAGE_TAG_FILTER_STORAGE_KEY = "messageTagFilter";
+const FILTERED_CONVERSATION_CLASS = "linkedin-label-conversation--filtered";
+const KNOWN_CONVERSATION_DATASET_KEY = "linkedinLabelKnownConversation";
 
 let syncScheduled = false;
 let syncInFlight = false;
@@ -122,9 +127,46 @@ let badgeCatalogPromise: Promise<BadgeCatalog> | null = null;
 let activeMenuContainer: HTMLElement | null = null;
 let activeMenuPopover: HTMLElement | null = null;
 let activeModal: HTMLElement | null = null;
+let activeMessageTagFilters: string[] = [];
+let messageTagFilterLoaded = false;
+let messageTagFilterPromise: Promise<void> | null = null;
+const knownConversationRoots = new Set<HTMLElement>();
 
 function normalizeWhitespace(value: string) {
   return value.replace(/\s+/g, " ").trim();
+}
+
+function normalizeTagFilterValue(value: string | null | undefined) {
+  if (!value) {
+    return null;
+  }
+
+  const normalized = normalizeWhitespace(value).toLowerCase();
+  return normalized || null;
+}
+
+function normalizeTagFilterValues(value: unknown) {
+  const values =
+    typeof value === "string"
+      ? [value]
+      : Array.isArray(value)
+        ? value.filter((item): item is string => typeof item === "string")
+        : [];
+  const deduped = new Set<string>();
+
+  for (const item of values) {
+    const normalized = normalizeTagFilterValue(item);
+
+    if (normalized) {
+      deduped.add(normalized);
+    }
+  }
+
+  return [...deduped].sort((left, right) => left.localeCompare(right));
+}
+
+function areTagFilterValuesEqual(left: string[], right: string[]) {
+  return left.length === right.length && left.every((value, index) => value === right[index]);
 }
 
 function normalizeIdentityLabel(value: string | null | undefined) {
@@ -180,6 +222,7 @@ function hashString(input: string) {
 function emptyBadgeCatalog(authorized: boolean): BadgeCatalog {
   return {
     authorized,
+    mappings: [],
     byUrl: new Map<string, BadgeMapping>(),
     byName: new Map<string, BadgeMapping>(),
   };
@@ -215,6 +258,7 @@ function buildBadgeCatalog(mappings: BadgeMapping[]) {
 
   return {
     authorized: true,
+    mappings,
     byUrl,
     byName,
   } satisfies BadgeCatalog;
@@ -269,6 +313,49 @@ async function getBadgeCatalog(forceRefresh = false) {
   })();
 
   return badgeCatalogPromise;
+}
+
+async function ensureMessageTagFilterLoaded() {
+  if (messageTagFilterLoaded) {
+    return;
+  }
+
+  if (messageTagFilterPromise) {
+    return messageTagFilterPromise;
+  }
+
+  messageTagFilterPromise = (async () => {
+    try {
+      const stored = await browser.storage.local.get([MESSAGE_TAG_FILTER_STORAGE_KEY]);
+      activeMessageTagFilters = normalizeTagFilterValues(stored[MESSAGE_TAG_FILTER_STORAGE_KEY]);
+      messageTagFilterLoaded = true;
+    } finally {
+      messageTagFilterPromise = null;
+    }
+  })();
+
+  return messageTagFilterPromise;
+}
+
+async function setActiveMessageTagFilters(nextFilters: string[]) {
+  const normalizedNextFilters = normalizeTagFilterValues(nextFilters);
+
+  if (areTagFilterValuesEqual(normalizedNextFilters, activeMessageTagFilters) && messageTagFilterLoaded) {
+    return;
+  }
+
+  activeMessageTagFilters = normalizedNextFilters;
+  messageTagFilterLoaded = true;
+
+  if (normalizedNextFilters.length > 0) {
+    await browser.storage.local.set({
+      [MESSAGE_TAG_FILTER_STORAGE_KEY]: normalizedNextFilters,
+    });
+  } else {
+    await browser.storage.local.remove(MESSAGE_TAG_FILTER_STORAGE_KEY);
+  }
+
+  scheduleSync();
 }
 
 async function mutateBadgeMapping(mutation: BadgeMutation) {
@@ -612,6 +699,24 @@ function getConversationCandidates() {
 
   for (const root of Array.from(document.querySelectorAll<HTMLElement>(CONVERSATION_ROOT_SELECTOR))) {
     if (isConversationRoot(root)) {
+      root.dataset[KNOWN_CONVERSATION_DATASET_KEY] = "true";
+      knownConversationRoots.add(root);
+      explicitCandidates.add(root);
+      continue;
+    }
+
+    if (root.dataset[KNOWN_CONVERSATION_DATASET_KEY] === "true") {
+      explicitCandidates.add(root);
+    }
+  }
+
+  for (const root of Array.from(knownConversationRoots)) {
+    if (!root.isConnected) {
+      knownConversationRoots.delete(root);
+      continue;
+    }
+
+    if (root.dataset[KNOWN_CONVERSATION_DATASET_KEY] === "true") {
       explicitCandidates.add(root);
     }
   }
@@ -628,6 +733,8 @@ function getConversationCandidates() {
       (trigger.closest("li, article, [role='listitem']") as HTMLElement | null);
 
     if (root && isConversationRoot(root)) {
+      root.dataset[KNOWN_CONVERSATION_DATASET_KEY] = "true";
+      knownConversationRoots.add(root);
       fallbackCandidates.add(root);
     }
   }
@@ -641,12 +748,85 @@ function getConversationCandidates() {
       const root = findConversationRootFromAvatar(avatar);
 
       if (root) {
+        root.dataset[KNOWN_CONVERSATION_DATASET_KEY] = "true";
+        knownConversationRoots.add(root);
         fallbackCandidates.add(root);
       }
     }
   }
 
   return [...fallbackCandidates];
+}
+
+function getActiveUserTags(mapping: BadgeMapping, now = new Date()) {
+  return mapping.userTags.filter((tag) => isUserTagActive(tag, now));
+}
+
+function getFilterTokens(mapping: BadgeMapping, now = new Date()) {
+  const tokens = new Map<string, string>();
+
+  for (const tag of getActiveUserTags(mapping, now)) {
+    const value = normalizeTagFilterValue(tag.label);
+
+    if (value) {
+      tokens.set(value, tag.label);
+    }
+  }
+
+  if (buildFollowUpBadge(mapping.followUp, now)) {
+    tokens.set("follow-up", "Follow up");
+  }
+
+  return [...tokens.entries()].map(([value, label]) => ({
+    label,
+    value,
+  }));
+}
+
+function mappingMatchesTagFilter(mapping: BadgeMapping | null, activeFilters: string[]) {
+  if (activeFilters.length === 0) {
+    return true;
+  }
+
+  if (!mapping) {
+    return false;
+  }
+
+  const activeFilterSet = new Set(activeFilters);
+
+  return getFilterTokens(mapping).some((token) => activeFilterSet.has(token.value));
+}
+
+function applyConversationFilter(root: HTMLElement, shouldShow: boolean) {
+  root.classList.toggle(FILTERED_CONVERSATION_CLASS, !shouldShow);
+}
+
+function getTagFilterOptions(catalog: BadgeCatalog) {
+  const counts = new Map<string, { count: number; label: string }>();
+
+  for (const mapping of catalog.mappings) {
+    for (const token of getFilterTokens(mapping)) {
+      const existing = counts.get(token.value);
+
+      if (existing) {
+        existing.count += 1;
+        continue;
+      }
+
+      counts.set(token.value, {
+        count: 1,
+        label: token.label,
+      });
+    }
+  }
+
+  return [...counts.entries()]
+    .map(([value, option]) => ({
+      count: option.count,
+      label: option.label,
+      value,
+    }))
+    .sort((left, right) => left.label.localeCompare(right.label));
 }
 
 function getLabelContainer(root: HTMLElement) {
@@ -708,6 +888,170 @@ function clearDetailsPanels() {
   for (const panel of Array.from(document.querySelectorAll<HTMLElement>(PANEL_CARD_SELECTOR))) {
     panel.remove();
   }
+}
+
+function getTagFilterBar() {
+  return document.querySelector<HTMLElement>(FILTER_BAR_SELECTOR);
+}
+
+function clearTagFilterBar() {
+  getTagFilterBar()?.remove();
+}
+
+function getTagFilterPlacement(roots: HTMLElement[]) {
+  const firstRoot = roots[0];
+
+  if (!firstRoot) {
+    return null;
+  }
+
+  const listContainer = firstRoot.closest("ul, ol, [role='list']") as HTMLElement | null;
+
+  if (listContainer?.parentElement) {
+    return {
+      before: listContainer,
+      host: listContainer.parentElement,
+    };
+  }
+
+  if (firstRoot.parentElement) {
+    return {
+      before: firstRoot,
+      host: firstRoot.parentElement,
+    };
+  }
+
+  return null;
+}
+
+function renderTagFilterBar(
+  roots: HTMLElement[],
+  options: Array<{ count: number; label: string; value: string }>,
+  activeFilters: string[],
+) {
+  const placement = getTagFilterPlacement(roots);
+
+  if (!placement || (options.length === 0 && activeFilters.length === 0)) {
+    clearTagFilterBar();
+    return;
+  }
+
+  let container = getTagFilterBar();
+
+  if (!container) {
+    container = document.createElement("div");
+    container.className = "linkedin-label-filter-bar";
+    container.dataset.linkedinLabelFilter = "true";
+    shieldNativeInteractiveElement(container);
+  }
+
+  if (container.parentElement !== placement.host || container.nextElementSibling !== placement.before) {
+    placement.host.insertBefore(container, placement.before);
+  }
+
+  const signature = JSON.stringify({
+    activeFilters,
+    options: options.map((option) => ({
+      count: option.count,
+      label: option.label,
+      value: option.value,
+    })),
+  });
+
+  if (container.dataset.linkedinLabelFilterSignature === signature) {
+    return;
+  }
+
+  container.dataset.linkedinLabelFilterSignature = signature;
+
+  const header = document.createElement("div");
+  header.className = "linkedin-label-filter-bar__label";
+
+  const title = document.createElement("span");
+  title.className = "linkedin-label-filter-bar__title";
+  title.textContent = "Tag filter";
+  header.append(title);
+
+  if (activeFilters.length > 0) {
+    const clearButton = document.createElement("button");
+    clearButton.className = "linkedin-label-filter-bar__clear";
+    clearButton.textContent = "Clear";
+    clearButton.type = "button";
+    shieldInteractiveElement(clearButton);
+    clearButton.addEventListener("click", (event) => {
+      stopInteraction(event);
+      void setActiveMessageTagFilters([]);
+    });
+    header.append(clearButton);
+  }
+
+  const optionList = document.createElement("div");
+  optionList.className = "linkedin-label-filter-bar__options";
+
+  for (const option of options) {
+    const optionLabel = document.createElement("label");
+    optionLabel.className = "linkedin-label-filter-bar__option";
+    shieldNativeInteractiveElement(optionLabel);
+
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = activeFilters.includes(option.value);
+    checkbox.setAttribute("aria-label", `Filter messages by tag ${option.label}`);
+    shieldNativeInteractiveElement(checkbox);
+    checkbox.addEventListener("change", (event) => {
+      const input = event.currentTarget;
+
+      if (!(input instanceof HTMLInputElement)) {
+        return;
+      }
+
+      const nextFilters = new Set(activeMessageTagFilters);
+
+      if (input.checked) {
+        nextFilters.add(option.value);
+      } else {
+        nextFilters.delete(option.value);
+      }
+
+      void setActiveMessageTagFilters([...nextFilters]);
+    });
+
+    const optionText = document.createElement("span");
+    optionText.textContent = option.label;
+
+    const count = document.createElement("span");
+    count.className = "linkedin-label-filter-bar__count";
+    count.textContent = String(option.count);
+
+    optionLabel.append(checkbox, optionText, count);
+    optionList.append(optionLabel);
+  }
+
+  if (optionList.childElementCount === 0) {
+    const emptyState = document.createElement("span");
+    emptyState.className = "linkedin-label-filter-bar__meta";
+    emptyState.textContent = "No active tags available yet.";
+    optionList.append(emptyState);
+  }
+
+  const meta = document.createElement("p");
+  meta.className = "linkedin-label-filter-bar__meta";
+
+  if (activeFilters.length > 0) {
+    meta.textContent = `Showing conversations matching any of ${activeFilters.length} selected tag(s).`;
+  } else {
+    meta.textContent = "Select one or more tags to filter the list.";
+  }
+
+  container.replaceChildren(header, optionList, meta);
+}
+
+function getResolvedActiveTagFilters(
+  options: Array<{ count: number; label: string; value: string }>,
+  activeFilters: string[],
+) {
+  const availableValues = new Set(options.map((option) => option.value));
+  return activeFilters.filter((value) => availableValues.has(value));
 }
 
 function isUserTagActive(tag: UserTag, now = new Date()) {
@@ -848,9 +1192,19 @@ function stopInteraction(event: Event) {
   event.stopPropagation();
 }
 
+function stopPropagationOnly(event: Event) {
+  event.stopPropagation();
+}
+
 function shieldInteractiveElement(element: HTMLElement) {
   for (const eventName of ["pointerdown", "mousedown", "mouseup"]) {
     element.addEventListener(eventName, stopInteraction);
+  }
+}
+
+function shieldNativeInteractiveElement(element: HTMLElement) {
+  for (const eventName of ["pointerdown", "mousedown", "mouseup", "click", "keydown", "change"]) {
+    element.addEventListener(eventName, stopPropagationOnly);
   }
 }
 
@@ -1438,9 +1792,22 @@ async function syncLabels() {
   forceCatalogRefresh = false;
 
   try {
+    await ensureMessageTagFilterLoaded();
     const catalog = await getBadgeCatalog(shouldForceCatalogRefresh);
+    const roots = getConversationCandidates();
+    const tagFilterOptions = catalog.authorized ? getTagFilterOptions(catalog) : [];
+    const resolvedActiveTagFilters = catalog.authorized
+      ? getResolvedActiveTagFilters(tagFilterOptions, activeMessageTagFilters)
+      : [];
 
-    for (const root of getConversationCandidates()) {
+    if (!areTagFilterValuesEqual(resolvedActiveTagFilters, activeMessageTagFilters)) {
+      void setActiveMessageTagFilters(resolvedActiveTagFilters);
+    }
+
+    renderTagFilterBar(roots, tagFilterOptions, resolvedActiveTagFilters);
+    const effectiveTagFilters = resolvedActiveTagFilters;
+
+    for (const root of roots) {
       const identityMatch = findIdentityMatch(root);
       const normalizedIdentity =
         identityMatch?.normalizedIdentity ?? normalizeStoredName(extractFallbackIdentity(root));
@@ -1457,10 +1824,12 @@ async function syncLabels() {
 
       if (mapping || context.name || context.linkedinUrl) {
         renderConversationSurface(root, identityMatch?.host ?? null, mapping, context);
+        applyConversationFilter(root, mappingMatchesTagFilter(mapping, effectiveTagFilters));
         continue;
       }
 
       clearConversationSurface(root);
+      applyConversationFilter(root, effectiveTagFilters.length === 0);
     }
 
     syncDetailsPanel(catalog);
@@ -1542,6 +1911,12 @@ browser.storage.onChanged.addListener((changes) => {
     badgeCatalogCache = null;
     badgeCatalogFetchedAt = 0;
     scheduleSync(true);
+  }
+
+  if (MESSAGE_TAG_FILTER_STORAGE_KEY in changes) {
+    activeMessageTagFilters = normalizeTagFilterValues(changes[MESSAGE_TAG_FILTER_STORAGE_KEY]?.newValue);
+    messageTagFilterLoaded = true;
+    scheduleSync();
   }
 });
 

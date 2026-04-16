@@ -23,6 +23,95 @@
   margin: 0;
 }
 
+.linkedin-label-conversation--filtered {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+.linkedin-label-filter-bar {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 12px;
+  padding: 10px 12px;
+  border-radius: 16px;
+  border: 1px solid rgba(19, 32, 39, 0.08);
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 10px 24px rgba(18, 27, 32, 0.08);
+  position: sticky;
+  top: 8px;
+  z-index: 6;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: #132027;
+}
+
+.linkedin-label-filter-bar__label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.linkedin-label-filter-bar__title {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.linkedin-label-filter-bar__clear {
+  appearance: none;
+  -webkit-appearance: none;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: #0a66c2;
+  font-size: 11px;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.linkedin-label-filter-bar__options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.linkedin-label-filter-bar__option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 9px;
+  border-radius: 999px;
+  background: rgba(19, 32, 39, 0.06);
+  color: #132027;
+  font-size: 11px;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.linkedin-label-filter-bar__option input {
+  margin: 0;
+  accent-color: #0a66c2;
+}
+
+.linkedin-label-filter-bar__count {
+  min-width: 18px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(19, 32, 39, 0.08);
+  color: rgba(19, 32, 39, 0.72);
+  font-size: 10px;
+  text-align: center;
+}
+
+.linkedin-label-filter-bar__meta {
+  margin: 0;
+  color: rgba(19, 32, 39, 0.66);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
 .linkedin-label-chip-group {
   display: inline-flex;
   flex-wrap: wrap;
